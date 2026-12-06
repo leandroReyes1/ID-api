@@ -405,8 +405,9 @@ const res = await fetch('${authApiUrl}/api/v1/users/provision', {
   body: JSON.stringify({
     email: 'recepcion@miempresa.com',
     name: 'Ana Recepción',
-    role: 'staff',           // 'admin' o 'staff'
-    sendWelcomeEmail: true,  // envía clave temporal por correo
+    role: 'staff',                     // 'admin' o 'staff'
+    sendEmail: true,                   // envía clave temporal por correo
+    passwordChangeMode: 'recommended', // 'recommended' | 'required' | 'none'
   }),
 });`;
 }
@@ -435,6 +436,7 @@ async function showProject(id, tab = 'integration', query = new URLSearchParams(
   const tabs = h('div', { class: 'tabs' },
     [
       ['integration', 'Claves e integración'],
+      ['prompt', 'Instrucciones IA'],
       ['users', 'Usuarios'],
       ['origins', 'Dominios'],
       ['roles', 'Roles'],
@@ -474,6 +476,7 @@ async function showProject(id, tab = 'integration', query = new URLSearchParams(
   render(root);
   const views = {
     integration: tabIntegration,
+    prompt: tabAiPrompt,
     activate: tabActivateProduction,
     users: tabUsers,
     sessions: tabSessions,
@@ -601,6 +604,156 @@ async function tabIntegration(body, project, query = new URLSearchParams()) {
     h('pre', {}, provCode));
 
   body.append(credCard, endpointsCard, structureCard);
+}
+
+// ---------- Pestaña: Instrucciones IA (Prompt listo para agente de IA) ----------
+function buildAiPrompt(project, { env, scope, stack }) {
+  const isProd = env === 'production' && project.liveEnabled && project.liveClientId;
+  const envLabel = isProd ? 'Producción (Live)' : 'Pruebas (Sandbox)';
+  const clientId = isProd ? project.liveClientId : project.clientId;
+  const jwksUrl = `${authApiUrl}/api/v1/jwks/${clientId}`;
+  const rolesList = (project.roles || []).map((r) => r.name);
+  const rolesText = rolesList.length ? rolesList.join(', ') : 'admin, staff';
+
+  const includeAuth = scope === 'full' || scope === 'auth';
+  const includeProvision = scope === 'full' || scope === 'provision';
+
+  const lines = [
+    `Actúa como un ingeniero de software senior experto en seguridad y autenticación.`,
+    `Necesito que integres el proyecto "${project.name}" con nuestro servidor centralizado de identidad **ID · Access & Identity**.`,
+    '',
+    `## 1. Contexto y credenciales (${envLabel})`,
+    `- **Servicio de identidad:** ${authApiUrl}`,
+    `- **Entorno actual:** ${envLabel}`,
+    `- **AUTH_CLIENT_ID:** \`${clientId}\``,
+    `- **JWKS público (RS256):** ${jwksUrl}`,
+    `- **Roles configurados en ID:** \`${rolesText}\``,
+    ...(stack ? [`- **Stack / notas del proyecto:** ${stack}`] : []),
+    '',
+    `Agrega estas variables al archivo \`.env\` del backend (NUNCA expongas \`AUTH_CLIENT_SECRET\` en el frontend ni lo subas a Git):`,
+    '```env',
+    `AUTH_API_URL=${authApiUrl}`,
+    `AUTH_CLIENT_ID=${clientId}`,
+    `AUTH_CLIENT_SECRET=<PEGAR_AQUI_TU_CLIENT_SECRET>`,
+    '```',
+    '',
+    `## 2. Reglas de arquitectura obligatorias`,
+    `1. **NO guardes contraseñas** ni crees un sistema de login propio en la base de datos de "${project.name}". Toda autenticación, hash bcrypt, sesiones, bloqueo por intentos fallidos y recuperación de contraseña la gestiona **ID**.`,
+    `2. Todas las llamadas hacia \`${authApiUrl}\` deben hacerse **desde el backend** del proyecto enviando las cabeceras:`,
+    `   - \`X-Client-Id: process.env.AUTH_CLIENT_ID\``,
+    `   - \`X-Client-Secret: process.env.AUTH_CLIENT_SECRET\``,
+    `3. **Política de seguridad fija en ID:**`,
+    `   - Access token JWT (RS256): **15 minutos** de vida.`,
+    `   - Refresh token rotativo: **24 horas** de sesión.`,
+    `   - Bloqueo temporal automático tras **3 intentos fallidos** (15 minutos).`,
+    `   - Contraseña mínima: **8 caracteres**.`,
+    `4. **Separación de roles (\`admin\` vs \`staff\`):**`,
+    `   - \`admin\`: control total dentro de "${project.name}" (incluyendo gestión de configuración y creación/suspensión de personal \`staff\`).`,
+    `   - \`staff\`: panel operativo limitado (recepción/atención/caja). Oculta opciones administrativas en el frontend **y valida permisos también en el backend** devolviendo \`403 Forbidden\` en rutas restringidas.`,
+    `   - En la base de datos propia de "${project.name}" guarda únicamente el \`auth_user_id\` (el \`user.id\` / \`sub\` que entrega ID) asociado a los datos del negocio (ej. sucursal/estudio/turno).`,
+    '',
+    `## 3. Endpoints de ID a implementar`,
+  ];
+
+  if (includeAuth) {
+    lines.push(
+      `- \`POST ${authApiUrl}/api/v1/auth/login\` → Body: \`{ "identifier": "correo_o_usuario", "password": "..." }\``,
+      `  Devuelve: \`{ token, refreshToken, tokenType, expiresIn, sessionExpiresAt, user: { id, username, email, role, mustChangePassword, recommendPasswordChange } }\``,
+      `- \`POST ${authApiUrl}/api/v1/auth/refresh\` → Body: \`{ "refreshToken": "..." }\` (rota el refresh token y devuelve uno nuevo + access token nuevo).`,
+      `- \`POST ${authApiUrl}/api/v1/auth/verify\` → Header \`Authorization: Bearer <token>\` (o verificar firma RS256 localmente con \`${jwksUrl}\`).`,
+      `- \`POST ${authApiUrl}/api/v1/auth/logout\` → Body: \`{ "refreshToken": "..." }\` (revoca la sesión actual).`,
+      `- \`POST ${authApiUrl}/api/v1/auth/change-password\` → Header \`Authorization: Bearer <token>\`, Body: \`{ "currentPassword": "...", "newPassword": "..." }\`.`,
+      `- \`POST ${authApiUrl}/api/v1/auth/forgot-password\` → Body: \`{ "email": "..." }\`.`,
+      `- \`POST ${authApiUrl}/api/v1/auth/reset-password\` → Body: \`{ "token": "...", "newPassword": "..." }\`.`
+    );
+  }
+
+  if (includeProvision) {
+    lines.push(
+      `- \`POST ${authApiUrl}/api/v1/users/provision\` → Header \`Idempotency-Key: <clave-unica>\`, Body: \`{ "email": "...", "name": "...", "role": "staff", "sendEmail": true, "passwordChangeMode": "recommended" }\``,
+      `  Crea el usuario en ID con contraseña temporal segura, envía correo de bienvenida y devuelve \`{ user, temporaryPassword }\` (usa \`role: "admin"\` para dueños tras pago o \`role: "staff"\` cuando un admin da de alta a su personal).`,
+      `- \`PATCH ${authApiUrl}/api/v1/users/:userId/status\` → Body: \`{ "isActive": false }\` (suspende o reactiva la cuenta y revoca todas sus sesiones activas al instante).`
+    );
+  }
+
+  lines.push(
+    '',
+    `## 4. Entregables que debes construir`,
+    ...(includeAuth
+      ? [
+          `- Cliente/servicio backend para comunicarse con **ID** leyendo \`AUTH_API_URL\`, \`AUTH_CLIENT_ID\` y \`AUTH_CLIENT_SECRET\` desde \`.env\`.`,
+          `- Endpoints propios en el backend para login, refresh automático, logout, cambio de contraseña y recuperación (guardando tokens en cookies \`HttpOnly\`, \`SameSite=Lax\` y \`Secure\` en producción).`,
+          `- Middlewares \`requireAuth\` y \`requireRole('admin')\` / \`requireRole('admin', 'staff')\` que lean el usuario y rol verificados desde el token de ID.`,
+          `- Manejo en UI de \`mustChangePassword\` (redirigir a cambiar clave) y \`recommendPasswordChange\` (banner sugerido), además de ocultar módulos administrativos cuando \`user.role === 'staff'\`.`,
+        ]
+      : []),
+    ...(includeProvision
+      ? [
+          `- Flujo en el backend protegido para \`admin\` (o webhook de pago) que llame a \`POST /api/v1/users/provision\` con \`Idempotency-Key\`, guarde el \`auth_user_id\` en nuestra BD y permita activar/desactivar cuentas con \`PATCH /api/v1/users/:userId/status\`.`,
+        ]
+      : []),
+    `- Antes de modificar código, inspecciona la estructura actual del repositorio y preséntame un plan breve de los archivos que vas a crear o actualizar.`
+  );
+
+  return lines.join('\n');
+}
+
+async function tabAiPrompt(body, project, query = new URLSearchParams()) {
+  const activeEnv =
+    query.get('env') === 'production' && project.liveEnabled
+      ? 'production'
+      : query.get('env') === 'test'
+        ? 'test'
+        : project.liveEnabled
+          ? 'production'
+          : 'test';
+
+  const envSelect = h('select', {},
+    h('option', { value: 'test', selected: activeEnv === 'test' }, 'Pruebas (Sandbox)'),
+    h('option', { value: 'production', selected: activeEnv === 'production', disabled: !project.liveEnabled },
+      project.liveEnabled ? 'Producción (Live)' : 'Producción (activa tras terminar registro)'));
+
+  const scopeSelect = h('select', {},
+    h('option', { value: 'full' }, 'Integración completa (Login + Roles admin/staff + Provisión por API)'),
+    h('option', { value: 'auth' }, 'Solo Login, sesiones, recuperación y roles (admin/staff)'),
+    h('option', { value: 'provision' }, 'Solo creación y suspensión de usuarios / staff por API'));
+
+  const stackInput = h('input', {
+    placeholder: 'Ej. Next.js 15 + Prisma + PostgreSQL (opcional)',
+  });
+
+  const pre = h('pre', { class: 'prompt-pre' });
+  const copyWrap = h('div', {});
+
+  const refreshPrompt = () => {
+    const text = buildAiPrompt(project, {
+      env: envSelect.value,
+      scope: scopeSelect.value,
+      stack: stackInput.value.trim(),
+    });
+    pre.textContent = text;
+    const btn = copyButton(text, 'Copiar prompt para IA');
+    btn.className = 'btn';
+    copyWrap.replaceChildren(btn);
+  };
+
+  envSelect.addEventListener('change', refreshPrompt);
+  scopeSelect.addEventListener('change', refreshPrompt);
+  stackInput.addEventListener('input', refreshPrompt);
+  refreshPrompt();
+
+  body.append(h('div', { class: 'card' },
+    h('div', { class: 'row between', style: 'margin-bottom:10px' },
+      h('div', {},
+        h('h2', { style: 'margin:0' }, 'Prompt de implementación para tu agente de IA'),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Copia estas instrucciones y pégalas en el chat de tu agente de IA dentro del repositorio del proyecto para integrar ID en minutos.')),
+      copyWrap),
+    msg('info', 'Por seguridad, este prompt NO incluye tu AUTH_CLIENT_SECRET. Pega tu secreto directamente en el archivo .env local o de producción.'),
+    h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('div', { class: 'grow' }, h('label', {}, 'Entorno'), envSelect),
+      h('div', { class: 'grow' }, h('label', {}, 'Qué vas a implementar'), scopeSelect),
+      h('div', { class: 'grow' }, h('label', {}, 'Stack / contexto extra (opcional)'), stackInput)),
+    pre));
 }
 
 // ---------- Pantalla: Terminar registro (Activar Producción) ----------
