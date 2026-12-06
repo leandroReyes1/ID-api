@@ -411,9 +411,26 @@ const res = await fetch('${authApiUrl}/api/v1/users/provision', {
 });`;
 }
 
+function getMissingProductionFields(project) {
+  const missing = [];
+  const hasProdOrigin = (project.origins || []).some((o) => o.environment === 'production' && o.isActive);
+  if (!hasProdOrigin) missing.push('Dominio de producción');
+  if (!project.loginUrl) missing.push('URL de inicio de sesión');
+  if (!project.resetUrl) missing.push('URL de restablecer contraseña');
+  if (!project.mailFromName) missing.push('Nombre del remitente');
+  if (!project.mailFromEmail) missing.push('Correo oficial remitente');
+  if (!project.smtpHost) missing.push('SMTP Host');
+  if (!project.smtpPort) missing.push('Puerto SMTP');
+  if (!project.smtpUser) missing.push('Usuario SMTP');
+  if (!project.hasSmtpPassword) missing.push('Contraseña SMTP');
+  return missing;
+}
+
 // ---------- Detalle de proyecto ----------
 async function showProject(id, tab = 'integration', query = new URLSearchParams()) {
   const { project } = await api(`/projects/${id}`);
+  const missingProd = getMissingProductionFields(project);
+  const registrationComplete = Boolean(project.liveEnabled) && missingProd.length === 0;
   const root = h('div', {});
   const tabs = h('div', { class: 'tabs' },
     [
@@ -427,10 +444,9 @@ async function showProject(id, tab = 'integration', query = new URLSearchParams(
     ].map(([key, label]) => h('a', { href: `#/p/${id}/${key}`, class: `tab ${tab === key ? 'active' : ''}` }, label)));
 
   const headerRight = h('div', { class: 'row' },
-    h('span', { class: `badge ${project.liveEnabled ? 'ok' : 'warn'}` }, project.liveEnabled ? 'Producción activa' : 'Modo Pruebas'),
     !project.isActive ? h('span', { class: 'badge off' }, 'Desactivado') : null,
-    !project.liveEnabled && canEdit() && tab !== 'activate'
-      ? h('a', { href: `#/p/${id}/activate`, class: 'btn small' }, 'Terminar registro')
+    registrationComplete && canEdit() && tab !== 'activate'
+      ? h('a', { href: `#/p/${id}/activate`, class: 'btn small ghost' }, 'Editar registro')
       : null);
 
   root.append(
@@ -439,14 +455,16 @@ async function showProject(id, tab = 'integration', query = new URLSearchParams(
         h('a', { href: '#/', class: 'btn small ghost' }, '← Proyectos'),
         h('h1', { style: 'margin:0' }, project.name)),
       headerRight),
-    h('p', { class: 'muted', style: 'margin:0 0 14px' },
-      project.customerName ? `Cliente: ${project.customerName} · ` : '',
-      project.liveEnabled ? 'Claves de Pruebas y Producción activas' : 'En implementación (Modo Pruebas)'),
-    !project.liveEnabled && canEdit() && tab !== 'activate'
+    project.customerName
+      ? h('p', { class: 'muted', style: 'margin:0 0 14px' }, `Cliente: ${project.customerName}`)
+      : null,
+    !registrationComplete && canEdit() && tab !== 'activate'
       ? h('div', { class: 'setup-banner' },
           h('p', { class: 'setup-banner-text' },
             h('strong', {}, 'Registro de producción pendiente: '),
-            'Ya puedes integrar tu login con las claves de prueba. Cuando tengas tu dominio https:// y correo listos, termina el registro para activar las claves de producción.'),
+            !project.liveEnabled
+              ? 'Ya puedes integrar tu login con las claves de prueba. Cuando tengas tu dominio https:// y correo listos, termina el registro para activar las claves de producción.'
+              : `Aún faltan campos por completar (${missingProd.join(', ')}). Complétalos para finalizar el registro.`),
           h('a', { href: `#/p/${id}/activate`, class: 'btn small' }, 'Terminar registro →'))
       : null,
     tabs);
@@ -618,11 +636,22 @@ async function tabActivateProduction(body, project) {
     if (!f.resetUrl.value.trim()) f.resetUrl.value = `${base}/reset-password`;
   });
 
+  const isComplete = Boolean(project.liveEnabled) && getMissingProductionFields(project).length === 0;
+  const heading = isComplete ? 'Editar registro de producción' : 'Terminar registro — Activar Producción';
+  const subheading = isComplete
+    ? 'Actualiza los dominios de producción, URLs de acceso o credenciales SMTP del proyecto.'
+    : 'Completa todos los campos (dominios https://, URLs y correo SMTP) para finalizar el registro y activar tus claves de Producción.';
+  const submitLabel = isComplete
+    ? 'Guardar cambios'
+    : project.liveEnabled
+      ? 'Guardar y completar registro'
+      : 'Guardar y activar claves de producción';
+
   const form = h('form', { class: 'card' },
     h('div', { class: 'row between', style: 'margin-bottom:8px' },
       h('div', {},
-        h('h2', { style: 'margin:0' }, 'Terminar registro — Activar Producción'),
-        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Configura tus dominios reales y el correo saliente para generar y activar tus claves de Producción (Live).')),
+        h('h2', { style: 'margin:0' }, heading),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, subheading)),
       h('a', { href: `#/p/${project.id}/integration`, class: 'btn small ghost' }, '← Volver a claves')),
     h('label', {}, 'Dominio(s) de producción (https:// obligatorio)'),
     f.prodOrigins,
@@ -632,7 +661,7 @@ async function tabActivateProduction(body, project) {
       h('div', { class: 'grow' }, h('label', {}, 'URL de restablecer contraseña'), f.resetUrl)),
     h('div', { class: 'section-divider' }),
     h('h3', {}, 'Correo oficial y SMTP del proyecto'),
-    h('p', { class: 'muted', style: 'margin-top:0' }, 'Si dejas el SMTP vacío, el proyecto enviará correos con el SMTP global configurado en ID.'),
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Completa los datos del correo oficial para que desaparezca el aviso de registro pendiente.'),
     h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('label', {}, 'Nombre del remitente'), f.mailFromName),
       h('div', { class: 'grow' }, h('label', {}, 'Correo oficial remitente'), f.mailFromEmail)),
@@ -643,7 +672,7 @@ async function tabActivateProduction(body, project) {
       h('div', { class: 'grow' }, h('label', {}, 'Usuario SMTP'), f.smtpUser),
       h('div', { class: 'grow' }, h('label', {}, 'Contraseña del correo (SMTP)'), smtpPass.wrap)),
     h('div', { class: 'row', style: 'margin-top:20px' },
-      h('button', { class: 'btn', type: 'submit' }, 'Guardar y activar claves de producción'),
+      h('button', { class: 'btn', type: 'submit' }, submitLabel),
       h('a', { href: `#/p/${project.id}/integration`, class: 'btn ghost' }, 'Cancelar')));
 
   form.addEventListener('submit', guard(form, async () => {
