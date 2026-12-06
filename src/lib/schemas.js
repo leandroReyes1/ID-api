@@ -114,7 +114,7 @@ export const activateProductionSchema = {
 };
 
 export const rotateSecretSchema = {
-  env: s.enum(['test', 'production'], { optional: true }),
+  env: s.enum({ values: ['test', 'production'], optional: true }),
 };
 
 export const createOriginSchema = { url: s.string({ min: 1, max: 300, trim: true }), environment: environment() };
