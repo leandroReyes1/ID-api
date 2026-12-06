@@ -60,6 +60,14 @@
               </svg>
               <span>Agregar colaborador</span>
             </a>
+            <a href="#/archived" id="archivedMenuItem" class="account-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="5" rx="1" />
+                <path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9" />
+                <path d="M10 13h4" />
+              </svg>
+              <span>De baja</span>
+            </a>
             <div class="account-menu-divider" role="separator"></div>
             <button id="logoutBtn" class="account-menu-item danger" type="button" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -108,6 +116,14 @@
       <button type="button" id="legalDialogClose" class="btn small ghost">Cerrar</button>
     </div>
     <div id="legalDialogBody" class="legal-dialog-body"></div>
+  </dialog>
+
+  <dialog id="lifecycleDialog" class="legal-dialog">
+    <div class="legal-dialog-head">
+      <h3 id="lifecycleDialogTitle"></h3>
+      <button type="button" id="lifecycleDialogClose" class="btn small ghost">Cerrar</button>
+    </div>
+    <div id="lifecycleDialogBody" class="legal-dialog-body"></div>
   </dialog>
 
   <script src="app.js"></script>

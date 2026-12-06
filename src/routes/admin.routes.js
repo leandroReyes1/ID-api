@@ -36,6 +36,8 @@ router.post('/projects', canEdit, c.createProject);
 router.get('/projects/:id', c.getProject);
 router.patch('/projects/:id', canEdit, c.updateProject);
 router.post('/projects/:id/activate-production', canEdit, c.activateProduction);
+router.post('/projects/:id/request-lifecycle', canEdit, adminResetLimiter, c.requestProjectLifecycle);
+router.post('/projects/:id/confirm-lifecycle', canEdit, adminResetLimiter, c.confirmProjectLifecycle);
 router.delete('/projects/:id', onlyOwner, c.deleteProject);
 router.post('/projects/:id/rotate-secret', onlyOwner, c.rotateSecret);
 router.post('/projects/:id/test-email', canEdit, c.testProjectEmail);

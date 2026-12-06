@@ -133,6 +133,15 @@ export const rotateSecretSchema = {
   env: s.enum({ values: ['test', 'production'], optional: true }),
 };
 
+export const requestProjectLifecycleSchema = {
+  action: s.enum({ values: ['archive', 'restore'] }),
+};
+
+export const confirmProjectLifecycleSchema = {
+  action: s.enum({ values: ['archive', 'restore'] }),
+  code: s.string({ min: 6, max: 12, trim: true }),
+};
+
 export const createOriginSchema = { url: s.string({ min: 1, max: 300, trim: true }), environment: environment() };
 export const updateOriginSchema = { isActive: s.boolean({ optional: true }), environment: environment() };
 export const createRoleSchema = { name: s.string({ min: 1, max: 50, trim: true }) };

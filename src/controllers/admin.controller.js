@@ -4,16 +4,17 @@ import { generateClientCredentials, generateLiveClientCredentials, randomToken, 
 import { generateProjectKeys } from '../lib/keys.js';
 import { signAdminToken, ADMIN_COOKIE, adminCookieOptions } from '../middlewares/admin.middleware.js';
 import { config } from '../config/env.js';
-import { AppError, badRequest, notFound, unauthorized } from '../lib/errors.js';
+import { AppError, badRequest, forbidden, notFound, unauthorized } from '../lib/errors.js';
 import { encryptSecret } from '../lib/secretBox.js';
-import { sendTestEmail, sendAdminResetPasswordEmail, sendAdminEmailChangeCodeEmail } from '../lib/email.js';
+import { sendTestEmail, sendAdminResetPasswordEmail, sendAdminEmailChangeCodeEmail, sendProjectLifecycleCodeEmail } from '../lib/email.js';
+import { logEvent } from '../lib/audit.js';
 import { logger } from '../lib/logger.js';
 import { validate } from '../lib/validate.js';
 import * as schemas from '../lib/schemas.js';
 import { UNLOCK_DATA } from '../lib/lockout.js';
 import { listActiveSessions, revokeSession, revokeUserSessions, revokeProjectSessions } from '../lib/sessions.js';
 
-// Nunca exponer secretos al panel (incluyendo smtpPassEnc y liveClientSecretHash)
+// Nunca exponer secretos al panel (incluyendo smtpPassEnc, liveClientSecretHash y códigos OTP)
 const serializeProject = ({
   clientSecretHash,
   liveClientSecretHash,
@@ -21,6 +22,11 @@ const serializeProject = ({
   privateKeyEnc,
   publicKeyPem,
   smtpPassEnc,
+  lifecycleCodeHash,
+  lifecycleCodeAction,
+  lifecycleCodeAdminId,
+  lifecycleCodeExpiry,
+  lifecycleCodeAttempts,
   ...project
 }) => ({
   ...project,
@@ -278,8 +284,10 @@ export const deleteCollaborator = async (req, res) => {
 // ---------- Proyectos ----------
 
 export const listProjects = async (req, res) => {
+  const onlyArchived = req.query.archived === 'true' || req.query.archived === '1';
   const projects = await prisma.project.findMany({
-    orderBy: { createdAt: 'desc' },
+    where: onlyArchived ? { archivedAt: { not: null } } : { archivedAt: null },
+    orderBy: onlyArchived ? { archivedAt: 'desc' } : { createdAt: 'desc' },
     include: { _count: { select: { users: true, origins: true, roles: true } } },
   });
   return res.json({ projects: projects.map(serializeProject) });
@@ -329,6 +337,8 @@ export const createProject = async (req, res) => {
       accessTokenMinutes: body.accessTokenMinutes ?? DEFAULT_SECURITY_POLICY.accessTokenMinutes,
       minPasswordLength: body.minPasswordLength ?? DEFAULT_SECURITY_POLICY.minPasswordLength,
       requireStrongPassword: Boolean(body.requireStrongPassword),
+      createdByAdminId: req.admin.id,
+      createdByRole: req.admin.role,
       origins: { create: originData },
       roles: { create: roleNames.map((name) => ({ name })) },
     },
@@ -347,9 +357,25 @@ export const getProject = async (req, res) => {
   return res.json({ project: serializeProject(project) });
 };
 
+// Regla de gobierno: todo proyecto creado por un Propietario (o previo a esta función)
+// solo puede ser dado de baja o reactivado por un Propietario. Un Editor solo puede gestionar
+// baja/alta de proyectos que no pertenezcan a un Propietario.
+const assertCanManageLifecycle = (admin, project) => {
+  if (admin.role === 'owner') return;
+  if (admin.role === 'editor' && project.createdByRole === 'editor') return;
+  throw forbidden(
+    'Este proyecto fue creado por un Propietario; solo un Propietario puede darlo de baja o reactivarlo.',
+    'OWNER_PROJECT_PROTECTED'
+  );
+};
+
 export const updateProject = async (req, res) => {
   const project = await requireProject(req.params.id);
   const { smtpPass, ...data } = validate(schemas.updateProjectSchema, req.body);
+
+  if (data.isActive !== undefined && data.isActive !== project.isActive) {
+    assertCanManageLifecycle(req.admin, project);
+  }
 
   if (smtpPass !== undefined) {
     data.smtpPassEnc = smtpPass ? encryptSecret(smtpPass, config.secretsKey) : null;
@@ -454,6 +480,128 @@ export const activateProduction = async (req, res) => {
     liveClientId: updated.liveClientId,
     liveClientSecret,
     alreadyActive: !liveClientSecret,
+  });
+};
+
+// Solicita código OTP por correo (enviado al admin/colaborador solicitante) para dar de baja o alta un proyecto
+export const requestProjectLifecycle = async (req, res) => {
+  const project = await requireProject(req.params.id);
+  const { action } = validate(schemas.requestProjectLifecycleSchema, req.body);
+
+  assertCanManageLifecycle(req.admin, project);
+
+  if (action === 'archive' && project.archivedAt) {
+    throw badRequest('Este proyecto ya se encuentra dado de baja', 'PROJECT_ALREADY_ARCHIVED');
+  }
+  if (action === 'restore' && !project.archivedAt) {
+    throw badRequest('Este proyecto ya se encuentra activo', 'PROJECT_NOT_ARCHIVED');
+  }
+
+  const code = generateNumericCode();
+  await prisma.project.update({
+    where: { id: project.id },
+    data: {
+      lifecycleCodeHash: sha256(code),
+      lifecycleCodeAction: action,
+      lifecycleCodeAdminId: req.admin.id,
+      lifecycleCodeExpiry: new Date(Date.now() + 15 * 60 * 1000),
+      lifecycleCodeAttempts: 0,
+    },
+  });
+
+  try {
+    await sendProjectLifecycleCodeEmail(req.admin.email, req.admin.name, project.name, action, code);
+  } catch (error) {
+    await prisma.project.update({
+      where: { id: project.id },
+      data: {
+        lifecycleCodeHash: null,
+        lifecycleCodeAction: null,
+        lifecycleCodeAdminId: null,
+        lifecycleCodeExpiry: null,
+        lifecycleCodeAttempts: 0,
+      },
+    });
+    logger.error('project_lifecycle_mail_failed', { projectId: project.id, adminId: req.admin.id, action, error });
+    throw new AppError(502, 'EMAIL_DELIVERY_FAILED', `No se pudo enviar el código de verificación: ${error.message}`);
+  }
+
+  return res.json({
+    message: `Enviamos un código de 6 dígitos a ${req.admin.email}`,
+    sentTo: req.admin.email,
+    action,
+    expiresInMinutes: 15,
+  });
+};
+
+// Confirma con el código OTP (máx. 3 intentos) la baja lógica (oculta + desactiva claves) o reactivación del proyecto
+export const confirmProjectLifecycle = async (req, res) => {
+  const project = await requireProject(req.params.id);
+  const { action, code } = validate(schemas.confirmProjectLifecycleSchema, req.body);
+  const cleanCode = code.replace(/\s+/g, '');
+
+  assertCanManageLifecycle(req.admin, project);
+
+  const hasValidPending =
+    project.lifecycleCodeHash &&
+    project.lifecycleCodeAction === action &&
+    project.lifecycleCodeAdminId === req.admin.id &&
+    project.lifecycleCodeExpiry &&
+    project.lifecycleCodeExpiry > new Date();
+
+  if (!hasValidPending) {
+    throw badRequest('No hay una solicitud vigente o el código expiró. Solicita uno nuevo.', 'INVALID_LIFECYCLE_CODE');
+  }
+
+  if (!/^\d{6}$/.test(cleanCode) || !safeEqual(sha256(cleanCode), project.lifecycleCodeHash)) {
+    const nextAttempts = (project.lifecycleCodeAttempts || 0) + 1;
+    if (nextAttempts >= 3) {
+      await prisma.project.update({
+        where: { id: project.id },
+        data: {
+          lifecycleCodeHash: null,
+          lifecycleCodeAction: null,
+          lifecycleCodeAdminId: null,
+          lifecycleCodeExpiry: null,
+          lifecycleCodeAttempts: 0,
+        },
+      });
+      throw badRequest('Demasiados intentos fallidos. Solicita un nuevo código.', 'LIFECYCLE_CODE_EXHAUSTED');
+    }
+    await prisma.project.update({ where: { id: project.id }, data: { lifecycleCodeAttempts: nextAttempts } });
+    throw badRequest(`Código incorrecto (intento ${nextAttempts} de 3)`, 'INVALID_LIFECYCLE_CODE');
+  }
+
+  const isArchive = action === 'archive';
+  const updated = await prisma.project.update({
+    where: { id: project.id },
+    data: {
+      isActive: !isArchive,
+      archivedAt: isArchive ? new Date() : null,
+      archivedByAdminId: isArchive ? req.admin.id : null,
+      lifecycleCodeHash: null,
+      lifecycleCodeAction: null,
+      lifecycleCodeAdminId: null,
+      lifecycleCodeExpiry: null,
+      lifecycleCodeAttempts: 0,
+    },
+  });
+
+  if (isArchive) {
+    await revokeProjectSessions(project.id, 'PROJECT_ARCHIVED');
+  }
+  await logEvent({
+    projectId: project.id,
+    event: isArchive ? 'PROJECT_ARCHIVED' : 'PROJECT_RESTORED',
+    identifier: req.admin.email,
+    ip: req.ip,
+  });
+
+  return res.json({
+    message: isArchive
+      ? `El proyecto "${project.name}" fue dado de baja y sus claves quedaron desactivadas`
+      : `El proyecto "${project.name}" fue dado de alta y sus claves vuelven a estar activas`,
+    project: serializeProject(updated),
   });
 };
 

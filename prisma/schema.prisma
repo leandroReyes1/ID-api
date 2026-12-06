@@ -56,6 +56,16 @@ model Project {
   minPasswordLength     Int       @default(6)
   requireStrongPassword Boolean   @default(false)
   isActive              Boolean   @default(true)
+  // Auditoría de creación, baja lógica (oculto + claves desactivadas) y verificación OTP
+  createdByAdminId      String?
+  createdByRole         AdminRole?
+  archivedAt            DateTime?
+  archivedByAdminId     String?
+  lifecycleCodeHash     String?
+  lifecycleCodeAction   String?
+  lifecycleCodeAdminId  String?
+  lifecycleCodeExpiry   DateTime?
+  lifecycleCodeAttempts Int       @default(0)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 

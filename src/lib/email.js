@@ -247,3 +247,45 @@ export const sendAdminEmailChangeCodeEmail = async (to, adminName, code) =>
     { name: 'ID · Access & Identity', mailFromName: 'ID · Access & Identity', mailFromEmail: config.smtp.user },
     { to, code, recipientName: adminName }
   );
+
+// Código OTP de 6 dígitos para confirmar baja o reactivación (alta) de un proyecto
+export const sendProjectLifecycleCodeEmail = async (to, adminName, projectName, action, code) => {
+  const isArchive = action === 'archive';
+  const safeProject = escapeHtml(projectName);
+  const greeting = adminName ? `Hola ${escapeHtml(adminName)},` : 'Hola,';
+  const spaced = escapeHtml(formatOtp(code));
+  const title = isArchive ? 'Confirmar baja de proyecto' : 'Confirmar reactivación de proyecto';
+  const subject = isArchive
+    ? `Código para dar de baja "${projectName}" — ID Panel`
+    : `Código para dar de alta "${projectName}" — ID Panel`;
+  const detail = isArchive
+    ? `Solicitaste <strong>dar de baja</strong> el proyecto <strong>${safeProject}</strong>. Al confirmar este código se desactivarán todas sus claves (Pruebas y Producción), se cerrarán las sesiones activas y pasará a la sección <strong>De baja</strong>.`
+    : `Solicitaste <strong>dar de alta (reactivar)</strong> el proyecto <strong>${safeProject}</strong>. Al confirmar este código volverá al panel principal y sus claves quedarán activas de nuevo.`;
+  const accent = isArchive ? '#EF4444' : '#16A881';
+
+  await sendMail(
+    { name: 'ID · Access & Identity', mailFromName: 'ID · Access & Identity', mailFromEmail: config.smtp.user },
+    {
+      to,
+      subject,
+      html: `
+        <div style="font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;max-width:520px;margin:0 auto;background:#0F1B2E;color:#FFFFFF;border-radius:12px;overflow:hidden;">
+          <div style="padding:20px 26px;background:#0B1320;border-bottom:2px solid ${accent};">
+            <strong style="font-size:18px;letter-spacing:.5px;">ID</strong>
+            <span style="color:#9AA6B6;font-size:11px;letter-spacing:1.5px;margin-left:8px;">ACCESS &amp; IDENTITY</span>
+          </div>
+          <div style="padding:28px;">
+            <h2 style="margin:0 0 12px;color:#FFFFFF;">${title}</h2>
+            <p style="color:#9AA6B6;">${greeting}</p>
+            <p style="color:#E2E8F0;line-height:1.55;">${detail}</p>
+            <div style="margin:22px 0;padding:18px;background:#0B1320;border:1px solid ${accent};border-radius:10px;text-align:center;">
+              <span style="font-family:ui-monospace,Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:6px;color:#2BD09A;">${spaced}</span>
+            </div>
+            <p style="font-size:12.5px;color:#9AA6B6;">Este código expira en <strong>15 minutos</strong> y admite máximo 3 intentos.</p>
+            <p style="font-size:12px;color:#5B6678;margin-top:16px;">Si no solicitaste esta acción, ignora este correo y revisa los accesos de tu panel.</p>
+          </div>
+        </div>
+      `,
+    }
+  );
+};

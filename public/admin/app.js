@@ -35,6 +35,8 @@ const securityPolicyBox = (title = 'Regla de seguridad estándar (automática)')
 
 const isOwner = () => currentAdmin?.role === 'owner';
 const canEdit = () => currentAdmin?.role === 'owner' || currentAdmin?.role === 'editor';
+// Todo proyecto creado por un Propietario (o legacy sin creador) solo puede ser dado de baja/alta por un Propietario
+const canManageLifecycle = (project) => isOwner() || (canEdit() && project?.createdByRole === 'editor');
 
 // ---------- utilidades DOM ----------
 const h = (tag, props = {}, ...children) => {
@@ -175,6 +177,8 @@ function updateTopbar(admin) {
   if (roleEl) roleEl.textContent = ROLE_LABELS[admin.role] || admin.role;
   const collabItem = document.getElementById('collaboratorsMenuItem');
   if (collabItem) collabItem.hidden = !isOwner();
+  const archivedItem = document.getElementById('archivedMenuItem');
+  if (archivedItem) archivedItem.hidden = !canEdit();
   topbar.hidden = false;
 }
 
@@ -442,21 +446,38 @@ async function showProject(id, tab = 'integration', query = new URLSearchParams(
     ].map(([key, label]) => h('a', { href: `#/p/${id}/${key}`, class: `tab ${tab === key ? 'active' : ''}` }, label)));
 
   const headerRight = h('div', { class: 'row' },
-    !project.isActive ? h('span', { class: 'badge off' }, 'Desactivado') : null,
-    registrationComplete && canEdit() && tab !== 'activate'
+    !project.isActive ? h('span', { class: 'badge off' }, 'De baja') : null,
+    !project.archivedAt && registrationComplete && canEdit() && tab !== 'activate'
       ? h('a', { href: `#/p/${id}/activate`, class: 'btn small ghost' }, 'Editar registro')
+      : null,
+    !project.archivedAt && canManageLifecycle(project)
+      ? h('button', {
+          type: 'button',
+          class: 'btn small danger',
+          onclick: () => openLifecycleModal(project, 'archive', () => { location.hash = '#/'; }),
+        }, 'Dar de baja')
+      : null,
+    project.archivedAt && canManageLifecycle(project)
+      ? h('button', {
+          type: 'button',
+          class: 'btn small',
+          onclick: () => openLifecycleModal(project, 'restore', () => showProject(id, tab, query)),
+        }, 'Dar de alta')
       : null);
 
   root.append(
     h('div', { class: 'row between', style: 'margin-bottom:10px' },
       h('div', { class: 'row' },
-        h('a', { href: '#/', class: 'btn small ghost' }, '← Proyectos'),
+        h('a', { href: project.archivedAt ? '#/archived' : '#/', class: 'btn small ghost' }, project.archivedAt ? '← De baja' : '← Proyectos'),
         h('h1', { style: 'margin:0' }, project.name)),
       headerRight),
     project.customerName
       ? h('p', { class: 'muted', style: 'margin:0 0 14px' }, `Cliente: ${project.customerName}`)
       : null,
-    !registrationComplete && canEdit() && tab !== 'activate'
+    project.archivedAt
+      ? msg('error', 'Este proyecto está dado de baja: todas sus claves (Pruebas y Producción) están desactivadas. Puedes reactivarlo con verificación por correo.')
+      : null,
+    !project.archivedAt && !registrationComplete && canEdit() && tab !== 'activate'
       ? h('div', { class: 'setup-banner' },
           h('p', { class: 'setup-banner-text' },
             h('strong', {}, 'Registro de producción pendiente: '),
@@ -907,19 +928,15 @@ async function tabActivateProduction(body, project) {
     body.append(testMailForm);
   }
 
-  if (isOwner()) {
+  if (!project.archivedAt && canManageLifecycle(project)) {
     body.append(h('div', { class: 'card' },
-      h('h3', {}, 'Eliminar proyecto'),
-      h('p', { class: 'muted' }, 'Esta acción elimina el proyecto, sus claves y todos sus usuarios de forma permanente.'),
+      h('h3', {}, 'Dar de baja proyecto'),
+      h('p', { class: 'muted' }, 'El proyecto no se elimina: se desactivan todas sus claves (Pruebas y Producción), se cierran las sesiones activas y se mueve a la sección "De baja" en tu menú de perfil. Requiere confirmación por código enviado a tu correo.'),
       h('button', {
         type: 'button',
         class: 'btn danger',
-        onclick: guard(body, async () => {
-          if (prompt(`Escribe "${project.name}" para eliminar el proyecto y TODOS sus usuarios:`) !== project.name) return;
-          await api(`/projects/${project.id}`, 'DELETE');
-          location.hash = '#/';
-        }),
-      }, 'Eliminar proyecto')));
+        onclick: () => openLifecycleModal(project, 'archive', () => { location.hash = '#/'; }),
+      }, 'Dar de baja proyecto')));
   }
 }
 
@@ -1204,11 +1221,13 @@ async function tabSettings(body, project) {
               location.hash = `#/p/${project.id}/integration?env=production`;
             }) }, 'Rotar clave de Producción')
           : null,
-        h('button', { class: 'btn danger', onclick: guard(body, async () => {
-          if (prompt(`Escribe "${project.name}" para eliminar el proyecto y TODOS sus usuarios:`) !== project.name) return;
-          await api(`/projects/${project.id}`, 'DELETE');
-          location.hash = '#/';
-        }) }, 'Eliminar proyecto')));
+        !project.archivedAt && canManageLifecycle(project)
+          ? h('button', {
+              type: 'button',
+              class: 'btn danger',
+              onclick: () => openLifecycleModal(project, 'archive', () => { location.hash = '#/'; }),
+            }, 'Dar de baja proyecto')
+          : null));
     body.append(danger);
   }
 }
@@ -1476,6 +1495,130 @@ async function renderCollaborators(container) {
   container.replaceChildren(addForm, listCard);
 }
 
+// ---------- Modal de confirmación OTP para Dar de baja / Dar de alta ----------
+function openLifecycleModal(project, action, onDone) {
+  const dialog = document.getElementById('lifecycleDialog');
+  const titleEl = document.getElementById('lifecycleDialogTitle');
+  const bodyEl = document.getElementById('lifecycleDialogBody');
+  if (!dialog || !titleEl || !bodyEl) return;
+
+  const isArchive = action === 'archive';
+  titleEl.textContent = isArchive ? `Dar de baja "${project.name}"` : `Dar de alta "${project.name}"`;
+
+  const renderStep1 = () => {
+    const sendBtn = h('button', { type: 'button', class: `btn ${isArchive ? 'danger' : ''}` }, 'Confirmar y enviar código');
+    const cancelBtn = h('button', { type: 'button', class: 'btn ghost' }, 'Cancelar');
+    cancelBtn.addEventListener('click', () => dialog.close());
+
+    const wrap = h('div', {},
+      h('p', {}, isArchive
+        ? `¿Seguro que deseas dar de baja "${project.name}"? Se desactivarán de inmediato todas sus claves (Pruebas y Producción), se cerrarán las sesiones abiertas y se moverá a la sección "De baja".`
+        : `¿Deseas reactivar "${project.name}"? Volverá al panel principal y sus claves quedarán activas de nuevo.`),
+      h('p', { class: 'muted' }, 'Para confirmar, enviaremos un código de verificación de 6 dígitos a tu correo: ', h('strong', { style: 'color:var(--id-white)' }, currentAdmin.email)),
+      h('div', { class: 'row', style: 'margin-top:18px' }, sendBtn, cancelBtn));
+
+    sendBtn.addEventListener('click', guard(wrap, async () => {
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Enviando código…';
+      try {
+        const res = await api(`/projects/${project.id}/request-lifecycle`, 'POST', { action });
+        renderStep2(res.sentTo || currentAdmin.email, res.message);
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Confirmar y enviar código';
+      }
+    }));
+
+    bodyEl.replaceChildren(wrap);
+  };
+
+  const renderStep2 = (sentTo, infoMsg) => {
+    const codeInput = h('input', {
+      required: true,
+      inputmode: 'numeric',
+      autocomplete: 'one-time-code',
+      maxlength: '7',
+      placeholder: 'Ej. 482915',
+      style: 'max-width:220px;letter-spacing:0.2em;font-weight:600',
+    });
+    const confirmBtn = h('button', { type: 'submit', class: `btn ${isArchive ? 'danger' : ''}` }, isArchive ? 'Confirmar baja' : 'Confirmar alta');
+    const resendBtn = h('button', { type: 'button', class: 'btn ghost' }, 'Reenviar código');
+
+    const form = h('form', {},
+      msg('ok', infoMsg || `Enviamos un código de 6 dígitos a ${sentTo}`),
+      h('p', {}, 'Ingresa el código de 6 dígitos enviado a ', h('strong', { style: 'color:var(--id-white)' }, sentTo), ' (válido 15 min, máx. 3 intentos):'),
+      h('div', { class: 'row', style: 'margin-top:12px' }, codeInput),
+      h('div', { class: 'row', style: 'margin-top:18px' }, confirmBtn, resendBtn));
+
+    resendBtn.addEventListener('click', guard(form, async () => {
+      resendBtn.disabled = true;
+      try {
+        const res = await api(`/projects/${project.id}/request-lifecycle`, 'POST', { action });
+        form.prepend(msg('ok', res.message));
+      } finally {
+        resendBtn.disabled = false;
+      }
+    }));
+
+    form.addEventListener('submit', guard(form, async () => {
+      confirmBtn.disabled = true;
+      try {
+        await api(`/projects/${project.id}/confirm-lifecycle`, 'POST', { action, code: codeInput.value });
+        dialog.close();
+        if (onDone) await onDone();
+      } finally {
+        confirmBtn.disabled = false;
+      }
+    }));
+
+    bodyEl.replaceChildren(form);
+    codeInput.focus();
+  };
+
+  renderStep1();
+  dialog.showModal();
+}
+
+// ---------- Sección: Proyectos dados de baja ----------
+async function showArchivedProjects() {
+  if (!canEdit()) { location.hash = '#/'; return; }
+  const { projects } = await api('/projects?archived=true');
+  const root = h('div', {});
+
+  root.append(
+    h('div', { class: 'row between', style: 'margin-bottom:18px' },
+      h('div', {},
+        h('h1', { style: 'margin:0' }, 'Proyectos de baja'),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Proyectos ocultos con todas sus claves desactivadas. Puedes reactivarlos con verificación por correo.')),
+      h('a', { href: '#/', class: 'btn small ghost' }, '← Proyectos activos')),
+    h('div', { class: 'card' },
+      projects.length === 0
+        ? h('p', { class: 'muted' }, 'No hay proyectos dados de baja.')
+        : h('div', { class: 'table-wrap' },
+            h('table', {},
+              h('thead', {}, h('tr', {}, ['Cliente', 'Proyecto', 'Fecha de baja', 'Creado por', 'Acciones'].map((t) => h('th', {}, t)))),
+              h('tbody', {}, projects.map((p) => {
+                const allowed = canManageLifecycle(p);
+                const creatorLabel = p.createdByRole === 'editor' ? 'Editor' : 'Propietario';
+                return h('tr', {},
+                  h('td', {}, p.customerName || '—'),
+                  h('td', {}, h('strong', {}, p.name)),
+                  h('td', { class: 'muted' }, p.archivedAt ? fmt(p.archivedAt) : '—'),
+                  h('td', {}, h('span', { class: `badge ${creatorLabel === 'Propietario' ? 'role' : ''}` }, creatorLabel)),
+                  h('td', { class: 'row' },
+                    allowed
+                      ? h('button', {
+                          type: 'button',
+                          class: 'btn small',
+                          onclick: () => openLifecycleModal(p, 'restore', showArchivedProjects),
+                        }, 'Dar de alta')
+                      : h('span', { class: 'subtle' }, 'Solo propietario'),
+                    h('a', { href: `#/p/${p.id}/integration`, class: 'btn small ghost' }, 'Ver')));
+              }))))));
+
+  render(root);
+}
+
 // ---------- Router ----------
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -1501,6 +1644,7 @@ async function route() {
     if (parts[0] === 'new') return showNewProject();
     if (parts[0] === 'profile' || parts[0] === 'account') return await showProfile();
     if (parts[0] === 'collaborators') return await showCollaborators();
+    if (parts[0] === 'archived') return await showArchivedProjects();
     if (parts[0] === 'p' && parts[1]) return await showProject(parts[1], parts[2], query);
     await showProjects();
   } catch (err) {
@@ -1561,6 +1705,14 @@ if (legalDialog) {
   document.getElementById('legalDialogClose')?.addEventListener('click', () => legalDialog.close());
   legalDialog.addEventListener('click', (e) => {
     if (e.target === legalDialog) legalDialog.close();
+  });
+}
+
+const lifecycleDialog = document.getElementById('lifecycleDialog');
+if (lifecycleDialog) {
+  document.getElementById('lifecycleDialogClose')?.addEventListener('click', () => lifecycleDialog.close());
+  lifecycleDialog.addEventListener('click', (e) => {
+    if (e.target === lifecycleDialog) lifecycleDialog.close();
   });
 }
 
