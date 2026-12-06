@@ -1,0 +1,43 @@
+{
+  "name": "id",
+  "version": "1.1.0",
+  "description": "API centralizada de autenticación y gestión de usuarios multi-proyecto",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.10.0"
+  },
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "test": "node scripts/prepare-test-db.js && node --test --test-concurrency=1",
+    "test:unit": "node --test --test-concurrency=1 tests/unit",
+    "create-admin": "node scripts/create-admin.js",
+    "reset-admin": "node scripts/reset-admin.js",
+    "gen-secret": "node scripts/gen-secret.js",
+    "healthcheck": "node scripts/healthcheck.js",
+    "audit": "node scripts/audit-check.js",
+    "audit:full": "npm audit",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "prisma:studio": "prisma studio"
+  },
+  "dependencies": {
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "bcryptjs": "3.0.3",
+    "cookie-parser": "1.4.7",
+    "dotenv": "17.4.2",
+    "express": "5.2.1",
+    "express-rate-limit": "8.6.2",
+    "helmet": "8.3.0",
+    "jsonwebtoken": "9.0.3",
+    "mariadb": "3.5.4",
+    "nodemailer": "10.6.1"
+  },
+  "devDependencies": {
+    "nodemon": "3.1.14",
+    "prisma": "7.10.1"
+  }
+}

@@ -1,0 +1,8 @@
+[
+  {
+    "advisory": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+    "package": "effect",
+    "reason": "ReDoS en Schema.TemplateLiteral. Llega solo a través de prisma → @prisma/config (la CLI de Prisma al leer prisma.config.ts durante generate/migrate). No se ejecuta al atender peticiones HTTP ni procesa datos de usuarios. El único arreglo ofrecido por npm es bajar a Prisma 6 (cambio mayor hacia atrás). Se corregirá al subir a una versión de Prisma que actualice 'effect'.",
+    "expires": "2027-03-01"
+  }
+]

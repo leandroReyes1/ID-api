@@ -1,0 +1,171 @@
+// prisma/schema.prisma
+
+datasource db {
+  provider = "mysql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum OriginEnv {
+  development
+  production
+}
+
+// Cada proyecto/aplicación cliente registrado en la API central
+model Project {
+  id                    String    @id @default(uuid())
+  name                  String
+  customerName          String?   // Cliente / dueño del proyecto (para identificarlo en el panel)
+  slug                  String    @unique
+  clientId              String    @unique
+  clientSecretHash      String
+
+  // OBSOLETO: antes se firmaba con HS256 y este secreto. Ya no se usa; queda nullable
+  // para no borrar datos. Se limpia al generar las claves RS256 del proyecto.
+  signingSecret         String?
+
+  // Claves RS256 del proyecto. La privada se guarda CIFRADA (AES-256-GCM con SECRETS_KEY).
+  keyId                 String?
+  publicKeyPem          String?   @db.Text
+  privateKeyEnc         String?   @db.Text
+
+  resetUrl              String?   // URL de la página "restablecer contraseña" del proyecto
+  loginUrl              String?   // URL del login del proyecto (para el botón en correos de bienvenida)
+  mailFromName          String?
+  mailFromEmail         String?   // Correo oficial remitente del proyecto (ej. contacto@mistudio.com)
+  smtpHost              String?   // SMTP propio del proyecto (opcional; si falta usa el global del .env)
+  smtpPort              Int?
+  smtpUser              String?
+  smtpPassEnc           String?   @db.Text // Contraseña SMTP cifrada con AES-256-GCM (SECRETS_KEY)
+  allowApiProvisioning  Boolean   @default(false) // Si true, el backend del proyecto puede crear/suspender usuarios vía API
+  sessionHours          Int       @default(24)   // Duración de la sesión (vida del refresh token)
+  accessTokenMinutes    Int       @default(15)   // Duración del access token
+  minPasswordLength     Int       @default(6)
+  requireStrongPassword Boolean   @default(false)
+  isActive              Boolean   @default(true)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  origins            ProjectOrigin[]
+  roles              Role[]
+  users              User[]
+  sessions           Session[]
+  logs               AuditLog[]
+  idempotencyRecords IdempotencyRecord[]
+}
+
+// Dominios / orígenes permitidos de cada proyecto (local o producción)
+model ProjectOrigin {
+  id          String    @id @default(uuid())
+  projectId   String
+  url         String
+  environment OriginEnv @default(production)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, url])
+}
+
+model Role {
+  id        String @id @default(uuid())
+  projectId String
+  name      String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  users   User[]
+
+  @@unique([projectId, name])
+}
+
+// Usuarios finales de cada proyecto. Aislados por projectId.
+model User {
+  id                 String    @id @default(uuid())
+  projectId          String
+  username           String
+  email              String?
+  passwordHash       String
+  roleId             String?
+  isActive                Boolean   @default(true)
+  mustChangePassword      Boolean   @default(false)
+  recommendPasswordChange Boolean   @default(false) // Contraseña temporal: se recomienda cambiarla (opcional)
+  failedLoginCount        Int       @default(0)
+  lockedUntil        DateTime?
+  resetTokenHash     String?
+  resetTokenExpiry   DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  project  Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role     Role?     @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  sessions Session[]
+
+  @@unique([projectId, username])
+  @@unique([projectId, email])
+  @@index([resetTokenHash])
+}
+
+// Sesiones de usuario. El refresh token se guarda hasheado y rota en cada uso.
+// Si se reutiliza un refresh token ya rotado, se revoca la sesión completa (robo de token).
+model Session {
+  id                   String    @id @default(uuid())
+  projectId            String
+  userId               String
+  refreshTokenHash     String
+  prevRefreshTokenHash String?
+  expiresAt            DateTime
+  revokedAt            DateTime?
+  revokedReason        String?
+  ip                   String?
+  userAgent            String?
+  createdAt            DateTime  @default(now())
+  lastUsedAt           DateTime  @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([projectId, revokedAt])
+  @@index([expiresAt])
+}
+
+// Administradores del panel (solo tú)
+model AdminUser {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  projectId  String?
+  userId     String?
+  event      String
+  identifier String?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+// Garantiza que reintentos de webhooks (ej. pagos) no creen usuarios ni correos duplicados.
+model IdempotencyRecord {
+  id             String   @id @default(uuid())
+  projectId      String
+  key            String
+  requestHash    String
+  responseStatus Int
+  responseBody   String   @db.Text
+  createdAt      DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, key])
+  @@index([createdAt])
+}
