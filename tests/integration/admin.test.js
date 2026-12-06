@@ -63,6 +63,17 @@ describe('API del panel de administración', () => {
     assert.notEqual(row.clientSecretHash, created.body.clientSecret);
   });
 
+  test('crear proyecto sin roles asigna automáticamente los roles estándar admin y staff', async () => {
+    const created = await adminReq('/api/admin/projects', { method: 'POST', body: { name: 'Proyecto Estándar' } });
+    assert.equal(created.status, 201);
+    ctx.tracked.projectIds.push(created.body.project.id);
+
+    const detail = await adminReq(`/api/admin/projects/${created.body.project.id}`);
+    assert.equal(detail.status, 200);
+    const names = detail.body.project.roles.map((r) => r.name).sort();
+    assert.deepEqual(names, ['admin', 'staff']);
+  });
+
   test('validación al crear proyecto: nombre obligatorio, origen y números inválidos', async () => {
     const noName = await adminReq('/api/admin/projects', { method: 'POST', body: { name: '' } });
     assert.equal(noName.status, 400);

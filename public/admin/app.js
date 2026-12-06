@@ -12,6 +12,16 @@ const ROLE_LABELS = {
   viewer: 'Solo ver',
 };
 
+const PROJECT_ROLE_INFO = {
+  admin: { label: 'Administrador', desc: 'Control total del proyecto y gestión de su equipo' },
+  staff: { label: 'Personal operativo (Staff)', desc: 'Acceso limitado para trabajadores (recepción, atención, caja, etc.)' },
+};
+
+const formatProjectRole = (name) => {
+  const info = PROJECT_ROLE_INFO[name];
+  return info ? `${name} — ${info.label}` : name;
+};
+
 const isOwner = () => currentAdmin?.role === 'owner';
 const canEdit = () => currentAdmin?.role === 'owner' || currentAdmin?.role === 'editor';
 
@@ -278,73 +288,43 @@ async function showProjects() {
 // ---------- Nuevo proyecto ----------
 function showNewProject() {
   if (!canEdit()) { location.hash = '#/'; return; }
-  const smtpPass = passwordField({ autocomplete: 'new-password', placeholder: 'Contraseña SMTP (se guarda cifrada)' });
   const f = {
     name: h('input', { required: true, placeholder: 'Ej. MiStudio' }),
     customer: h('input', { placeholder: 'Ej. Nagual Tech Studio (opcional)' }),
-    local: h('input', { placeholder: 'http://localhost:3000 (opcional, separa varios con coma)' }),
-    prod: h('input', { placeholder: 'https://miproyecto.com (opcional, separa varios con coma)' }),
-    loginUrl: h('input', { placeholder: 'https://miproyecto.com/login.html' }),
-    resetUrl: h('input', { placeholder: 'https://miproyecto.com/reset-password.html' }),
-    mailFromName: h('input', { placeholder: 'Ej. MiStudio' }),
-    mailFromEmail: h('input', { type: 'email', placeholder: 'contacto@miproyecto.com (opcional)' }),
-    smtpHost: h('input', { placeholder: 'smtp.hostinger.com (opcional; vacío = SMTP global)' }),
-    smtpPort: h('input', { type: 'number', placeholder: '465 o 587' }),
-    smtpUser: h('input', { placeholder: 'contacto@miproyecto.com' }),
-    roles: h('input', { placeholder: 'studio_owner, ADMIN (separados por coma)' }),
-    hours: h('input', { type: 'number', value: '24', min: '1' }),
-    access: h('input', { type: 'number', value: '15', min: '1' }),
-    minPw: h('input', { type: 'number', value: '6', min: '1' }),
-    strong: h('input', { type: 'checkbox' }),
+    origins: h('input', { placeholder: 'Ej. https://mistudio.com, http://localhost:3000 (opcional)' }),
     provisioning: h('input', { type: 'checkbox' }),
   };
   const list = (v) => v.value.split(',').map((s) => s.trim()).filter(Boolean);
+  const inferEnv = (url) => (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url) ? 'development' : 'production');
+
   const form = h('form', { class: 'card' },
     h('div', { class: 'row between', style: 'margin-bottom:8px' },
-      h('h1', { style: 'margin:0' }, 'Nuevo proyecto'),
+      h('div', {},
+        h('h1', { style: 'margin:0' }, 'Nuevo proyecto'),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Completa lo esencial para generar tus claves Client ID y Client Secret.')),
       h('a', { href: '#/', class: 'btn small ghost' }, '← Volver')),
-    h('label', {}, 'Nombre del proyecto'), f.name,
-    h('label', {}, 'Cliente (dueño del proyecto)'), f.customer,
     h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('label', {}, 'Orígenes de desarrollo (localhost)'), f.local),
-      h('div', { class: 'grow' }, h('label', {}, 'Dominios de producción'), f.prod)),
-    h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('label', {}, 'URL de inicio de sesión (botón en correos)'), f.loginUrl),
-      h('div', { class: 'grow' }, h('label', {}, 'URL de restablecer contraseña'), f.resetUrl)),
-    h('div', { class: 'section-divider' }),
-    h('h3', {}, 'Correo oficial del proyecto (opcional)'),
-    h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('label', {}, 'Nombre del remitente'), f.mailFromName),
-      h('div', { class: 'grow' }, h('label', {}, 'Correo oficial remitente'), f.mailFromEmail)),
-    h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('label', {}, 'SMTP Host propio'), f.smtpHost),
-      h('div', { class: 'grow' }, h('label', {}, 'Puerto SMTP'), f.smtpPort)),
-    h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('label', {}, 'Usuario SMTP'), f.smtpUser),
-      h('div', { class: 'grow' }, h('label', {}, 'Contraseña SMTP'), smtpPass.wrap)),
-    h('div', { class: 'section-divider' }),
-    h('label', {}, 'Roles del proyecto'), f.roles,
-    h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('label', {}, 'Duración de la sesión (horas)'), f.hours),
-      h('div', { class: 'grow' }, h('label', {}, 'Vida del access token (minutos)'), f.access),
-      h('div', { class: 'grow' }, h('label', {}, 'Largo mínimo de contraseña'), f.minPw)),
-    h('label', { class: 'check-label' }, f.strong, 'Exigir letras y números en la contraseña'),
-    h('label', { class: 'check-label' }, f.provisioning, 'Permitir creación y suspensión de usuarios por API (ej. tras pago)'),
-    h('div', { style: 'margin-top:20px' }, h('button', { class: 'btn', type: 'submit' }, 'Crear proyecto')));
+      h('div', { class: 'grow' }, h('label', {}, 'Nombre del proyecto'), f.name),
+      h('div', { class: 'grow' }, h('label', {}, 'Cliente (opcional)'), f.customer)),
+    h('label', {}, 'Dominios permitidos (opcional)'),
+    f.origins,
+    h('p', { class: 'subtle', style: 'margin:6px 0 0' }, 'Autoriza quién puede conectarse desde el navegador (localhost se detecta como desarrollo y https:// como producción).'),
+    h('div', { class: 'default-roles-box' },
+      h('div', { class: 'default-roles-title' }, 'Roles incluidos automáticamente'),
+      h('div', { class: 'role-pill-row' },
+        h('div', { class: 'role-pill' }, h('code', {}, 'admin'), h('span', {}, 'Administrador — control total')),
+        h('div', { class: 'role-pill' }, h('code', {}, 'staff'), h('span', {}, 'Personal operativo — panel limitado')))),
+    h('label', { class: 'check-label', style: 'margin-top:16px' }, f.provisioning, 'Permitir creación y suspensión de usuarios por API (ej. altas tras pago o creación de personal staff desde el panel del proyecto)'),
+    h('p', { class: 'subtle', style: 'margin:14px 0 0' }, 'Las opciones avanzadas (correo SMTP propio, URLs de correos y política de contraseñas) quedan disponibles en la pestaña Configuración del proyecto.'),
+    h('div', { style: 'margin-top:20px' }, h('button', { class: 'btn', type: 'submit' }, 'Crear proyecto y generar claves')));
 
   form.addEventListener('submit', guard(form, async () => {
-    const origins = [
-      ...list(f.local).map((url) => ({ url, environment: 'development' })),
-      ...list(f.prod).map((url) => ({ url, environment: 'production' })),
-    ];
+    const origins = list(f.origins).map((url) => ({ url, environment: inferEnv(url) }));
     const data = await api('/projects', 'POST', {
-      name: f.name.value, customerName: f.customer.value, origins, roles: list(f.roles),
-      loginUrl: f.loginUrl.value, resetUrl: f.resetUrl.value,
-      mailFromName: f.mailFromName.value, mailFromEmail: f.mailFromEmail.value,
-      smtpHost: f.smtpHost.value, smtpPort: f.smtpPort.value, smtpUser: f.smtpUser.value,
-      ...(smtpPass.input.value ? { smtpPass: smtpPass.input.value } : {}),
-      sessionHours: f.hours.value, accessTokenMinutes: f.access.value, minPasswordLength: f.minPw.value,
-      requireStrongPassword: f.strong.checked, allowApiProvisioning: f.provisioning.checked,
+      name: f.name.value,
+      customerName: f.customer.value,
+      origins,
+      allowApiProvisioning: f.provisioning.checked,
     });
     showCredentials(data.project.id, data.clientId, data.clientSecret, 'Proyecto creado');
   }));
@@ -413,7 +393,7 @@ async function tabUsers(body, project) {
       username: h('input', { placeholder: 'admin' }),
       email: h('input', { type: 'email', placeholder: 'opcional@correo.com' }),
       mustChange: h('input', { type: 'checkbox' }),
-      role: h('select', {}, h('option', { value: '' }, '— sin rol —'), full.roles.map((r) => h('option', { value: r.id }, r.name))),
+      role: h('select', {}, h('option', { value: '' }, '— sin rol —'), full.roles.map((r) => h('option', { value: r.id }, formatProjectRole(r.name)))),
     };
     const form = h('form', { class: 'card' },
       h('h3', {}, 'Crear usuario'),
@@ -537,22 +517,22 @@ async function tabOrigins(body, project) {
 
 async function tabRoles(body, project) {
   const { project: full } = await api(`/projects/${project.id}`);
-  const refresh = () => showProject(project.id, 'roles');
 
-  if (canEdit()) {
-    const name = h('input', { required: true, placeholder: 'Nombre del rol (ej. studio_owner)' });
-    const form = h('form', { class: 'card' }, h('h3', {}, 'Agregar rol'),
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { class: 'btn', type: 'submit' }, 'Agregar')));
-    form.addEventListener('submit', guard(form, async () => { await api(`/projects/${project.id}/roles`, 'POST', { name: name.value }); await refresh(); }));
-    body.append(form);
-  }
-
-  body.append(h('div', { class: 'card' }, full.roles.length === 0 ? h('p', { class: 'muted' }, 'Sin roles.') :
-    h('table', {}, h('tbody', {}, full.roles.map((r) => h('tr', {},
-      h('td', {}, h('span', { class: 'badge' }, r.name)),
-      canEdit()
-        ? h('td', {}, h('button', { class: 'btn small danger', onclick: guard(body, async () => { await api(`/projects/${project.id}/roles/${r.id}`, 'DELETE'); await refresh(); }) }, 'Eliminar'))
-        : h('td', {})))))));
+  body.append(h('div', { class: 'card' },
+    h('h3', {}, 'Roles estándar del proyecto'),
+    h('p', { class: 'muted' }, 'Cada proyecto incluye estos 2 roles técnicos por defecto para diferenciar administradores y personal operativo (staff) dentro del token JWT.'),
+    full.roles.length === 0
+      ? h('p', { class: 'muted' }, 'Sin roles.')
+      : h('div', { class: 'table-wrap' },
+          h('table', {},
+            h('thead', {}, h('tr', {}, ['Rol (JWT)', 'Nivel', 'Descripción'].map((t) => h('th', {}, t)))),
+            h('tbody', {}, full.roles.map((r) => {
+              const info = PROJECT_ROLE_INFO[r.name];
+              return h('tr', {},
+                h('td', {}, h('code', {}, r.name)),
+                h('td', {}, h('strong', {}, info?.label || r.name)),
+                h('td', { class: 'muted' }, info?.desc || 'Rol personalizado del proyecto'));
+            }))))));
 }
 
 async function tabSettings(body, project) {

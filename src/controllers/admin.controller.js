@@ -185,6 +185,8 @@ export const listProjects = async (req, res) => {
   return res.json({ projects: projects.map(serializeProject) });
 };
 
+const DEFAULT_PROJECT_ROLES = ['admin', 'staff'];
+
 export const createProject = async (req, res) => {
   const body = validate(schemas.createProjectSchema, req.body);
 
@@ -198,6 +200,8 @@ export const createProject = async (req, res) => {
   const slug = slugify(body.name);
   const { clientId, clientSecret } = generateClientCredentials(slug);
   const keys = await generateProjectKeys();
+  const requestedRoles = [...new Set(body.roles ?? [])];
+  const roleNames = requestedRoles.length > 0 ? requestedRoles : DEFAULT_PROJECT_ROLES;
 
   const project = await prisma.project.create({
     data: {
@@ -221,7 +225,7 @@ export const createProject = async (req, res) => {
       ...(body.minPasswordLength !== undefined && { minPasswordLength: body.minPasswordLength }),
       requireStrongPassword: Boolean(body.requireStrongPassword),
       origins: { create: originData },
-      roles: { create: [...new Set(body.roles ?? [])].map((name) => ({ name })) },
+      roles: { create: roleNames.map((name) => ({ name })) },
     },
   });
 
