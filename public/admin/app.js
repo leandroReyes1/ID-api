@@ -122,10 +122,24 @@ const guard = (container, fn) => async (e) => {
   }
 };
 
+function closeAccountMenu() {
+  const menu = document.getElementById('accountMenu');
+  const btn = document.getElementById('accountMenuBtn');
+  const dropdown = document.getElementById('accountDropdown');
+  if (!menu || !btn || !dropdown) return;
+  dropdown.hidden = true;
+  menu.classList.remove('open');
+  btn.setAttribute('aria-expanded', 'false');
+}
+
 function updateTopbar(admin) {
   currentAdmin = admin;
-  document.getElementById('adminIdentity').textContent = admin.name ? `${admin.name} (${admin.email})` : admin.email;
-  document.getElementById('adminRoleBadge').textContent = ROLE_LABELS[admin.role] || admin.role;
+  const nameEl = document.getElementById('accountMenuName');
+  if (nameEl) nameEl.textContent = admin.name || 'Mi cuenta';
+  const roleEl = document.getElementById('adminRoleBadge');
+  if (roleEl) roleEl.textContent = ROLE_LABELS[admin.role] || admin.role;
+  const collabItem = document.getElementById('collaboratorsMenuItem');
+  if (collabItem) collabItem.hidden = !isOwner();
   topbar.hidden = false;
 }
 
@@ -677,14 +691,14 @@ async function tabAudit(body, project) {
             h('td', {}, l.ip || '—'))))))));
 }
 
-// ---------- Mi Perfil + Colaboradores ----------
+// ---------- Editar Perfil ----------
 async function showProfile() {
   const root = h('div', {});
   root.append(
     h('div', { class: 'row between', style: 'margin-bottom:18px' },
       h('div', {},
-        h('h1', { style: 'margin:0' }, 'Mi perfil'),
-        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Gestiona tu cuenta, contraseña y colaboradores del panel')),
+        h('h1', { style: 'margin:0' }, 'Editar perfil'),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Actualiza tus datos personales y tu contraseña de acceso')),
       h('a', { href: '#/', class: 'btn small ghost' }, '← Proyectos')));
 
   // 1. Datos personales
@@ -724,16 +738,29 @@ async function showProfile() {
   }));
 
   root.append(profileForm, pwForm);
+  render(root);
+}
 
-  // 3. Colaboradores (exclusivo de owner)
-  if (isOwner()) {
-    const collabSection = h('div', {});
-    root.append(collabSection);
+// ---------- Agregar Colaborador + Lista de Colaboradores ----------
+async function showCollaborators() {
+  const root = h('div', {});
+  root.append(
+    h('div', { class: 'row between', style: 'margin-bottom:18px' },
+      h('div', {},
+        h('h1', { style: 'margin:0' }, 'Agregar colaborador'),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Otorga acceso al panel con rol de Editor o Solo ver y administra a tu equipo')),
+      h('a', { href: '#/', class: 'btn small ghost' }, '← Proyectos')));
+
+  if (!isOwner()) {
+    root.append(msg('info', 'Solo los propietarios pueden agregar o administrar colaboradores.'));
     render(root);
-    await renderCollaborators(collabSection);
-  } else {
-    render(root);
+    return;
   }
+
+  const collabSection = h('div', {});
+  root.append(collabSection);
+  render(root);
+  await renderCollaborators(collabSection);
 }
 
 async function renderCollaborators(container) {
@@ -816,7 +843,7 @@ async function renderCollaborators(container) {
   });
 
   const listCard = h('div', { class: 'card' },
-    h('h3', {}, `Colaboradores con acceso (${collaborators.length})`),
+    h('h3', {}, `Lista de colaboradores (${collaborators.length})`),
     h('div', { class: 'table-wrap' },
       h('table', {},
         h('thead', {}, h('tr', {}, ['Nombre', 'Correo', 'Rol', 'Estado', 'Acciones'].map((t) => h('th', {}, t)))),
@@ -835,6 +862,7 @@ function parseHash() {
 }
 
 async function route() {
+  closeAccountMenu();
   const { parts, query } = parseHash();
 
   // Rutas públicas (accesibles sin sesión)
@@ -848,6 +876,7 @@ async function route() {
     if (parts.length === 0) return await showProjects();
     if (parts[0] === 'new') return showNewProject();
     if (parts[0] === 'profile' || parts[0] === 'account') return await showProfile();
+    if (parts[0] === 'collaborators') return await showCollaborators();
     if (parts[0] === 'p' && parts[1]) return await showProject(parts[1], parts[2]);
     await showProjects();
   } catch (err) {
@@ -872,7 +901,75 @@ async function start() {
   }
 }
 
+// ---------- Modal legal (Privacidad / Términos) ----------
+const LEGAL_CONTENT = {
+  privacy: {
+    title: 'Política de privacidad',
+    paragraphs: [
+      'ID · Access & Identity es un servicio de autenticación y gestión de identidades operado tecnológicamente por DESARROLLO TECNOLÓGICO DE ANTEQUERA S.A.S. DE C.V. (Nagual Tech Studio).',
+      'Los datos personales y credenciales tratados por esta plataforma (correos electrónicos, nombres, registros de auditoría e identificadores de sesión) se utilizan exclusivamente para autenticar accesos, proteger cuentas y administrar los proyectos autorizados.',
+      'Las contraseñas se almacenan únicamente mediante hash criptográfico irreversible, las llaves privadas de firma y credenciales SMTP se protegen cifradas en reposo y toda comunicación se transmite bajo cifrado HTTPS.',
+    ],
+  },
+  terms: {
+    title: 'Términos y condiciones',
+    paragraphs: [
+      'El acceso a la consola de administración de ID · Access & Identity está restringido a personal autorizado y colaboradores con permisos asignados.',
+      'Cada administrador es responsable de resguardar sus credenciales, mantener activa su contraseña segura y utilizar los roles (Propietario, Editor, Solo ver) conforme a las políticas internas de DESARROLLO TECNOLÓGICO DE ANTEQUERA S.A.S. DE C.V. (Nagual Tech Studio).',
+      'Todas las acciones administrativas relevantes quedan registradas en la bitácora de auditoría con fines de seguridad, trazabilidad y cumplimiento operativo.',
+    ],
+  },
+};
+
+const legalDialog = document.getElementById('legalDialog');
+if (legalDialog) {
+  const titleEl = document.getElementById('legalDialogTitle');
+  const bodyEl = document.getElementById('legalDialogBody');
+  document.querySelectorAll('[data-legal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const doc = LEGAL_CONTENT[btn.dataset.legal];
+      if (!doc) return;
+      titleEl.textContent = doc.title;
+      bodyEl.replaceChildren(...doc.paragraphs.map((text) => h('p', {}, text)));
+      legalDialog.showModal();
+    });
+  });
+  document.getElementById('legalDialogClose')?.addEventListener('click', () => legalDialog.close());
+  legalDialog.addEventListener('click', (e) => {
+    if (e.target === legalDialog) legalDialog.close();
+  });
+}
+
+// ---------- Menú desplegable de cuenta ----------
+const accountMenu = document.getElementById('accountMenu');
+const accountMenuBtn = document.getElementById('accountMenuBtn');
+const accountDropdown = document.getElementById('accountDropdown');
+
+if (accountMenu && accountMenuBtn && accountDropdown) {
+  accountMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = !accountDropdown.hidden;
+    if (isOpen) {
+      closeAccountMenu();
+    } else {
+      accountDropdown.hidden = false;
+      accountMenu.classList.add('open');
+      accountMenuBtn.setAttribute('aria-expanded', 'true');
+    }
+  });
+  accountDropdown.addEventListener('click', (e) => {
+    if (e.target.closest('a, button')) closeAccountMenu();
+  });
+  document.addEventListener('click', (e) => {
+    if (!accountMenu.contains(e.target)) closeAccountMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAccountMenu();
+  });
+}
+
 document.getElementById('logoutBtn').addEventListener('click', async () => {
+  closeAccountMenu();
   await api('/logout', 'POST').catch(() => {});
   currentAdmin = null;
   location.hash = '#/login';

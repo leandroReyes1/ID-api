@@ -24,12 +24,53 @@
         </div>
       </a>
       <div class="topbar-actions">
-        <div class="user-chip">
-          <span id="adminIdentity"></span>
-          <span id="adminRoleBadge" class="badge role"></span>
+        <div id="accountMenu" class="account-menu">
+          <button
+            id="accountMenuBtn"
+            class="account-btn"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label="Menú de cuenta"
+            title="Mi cuenta"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 21a8 8 0 0 0-16 0" />
+              <circle cx="12" cy="8" r="4" />
+            </svg>
+          </button>
+          <div id="accountDropdown" class="account-dropdown" role="menu" hidden>
+            <div class="account-menu-head">
+              <span id="accountMenuName" class="account-menu-name">Mi cuenta</span>
+              <span id="adminRoleBadge" class="badge role"></span>
+            </div>
+            <a href="#/profile" class="account-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+              <span>Editar perfil</span>
+            </a>
+            <a href="#/collaborators" id="collaboratorsMenuItem" class="account-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <line x1="19" y1="8" x2="19" y2="14" />
+                <line x1="22" y1="11" x2="16" y2="11" />
+              </svg>
+              <span>Agregar colaborador</span>
+            </a>
+            <div class="account-menu-divider" role="separator"></div>
+            <button id="logoutBtn" class="account-menu-item danger" type="button" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+              <span>Cerrar sesión</span>
+            </button>
+          </div>
         </div>
-        <a href="#/profile" class="btn ghost nav-btn">Mi perfil</a>
-        <button id="logoutBtn" class="btn ghost nav-btn danger-text" type="button">Cerrar sesión</button>
       </div>
     </div>
   </header>
@@ -38,21 +79,36 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <div class="footer-brand">
-        <span class="nagual-logo-wrap">
-          <img src="assets/NagualTechStudio.png" alt="Nagual Tech Studio" class="nagual-logo" />
-        </span>
-        <div class="footer-brand-copy">
-          <span class="footer-label">Desarrollado por</span>
-          <span class="footer-studio">Nagual Tech Studio</span>
+      <div class="footer-row footer-row-top">
+        <p class="footer-copy">
+          © 2026 <strong class="footer-strong">ID · Access &amp; Identity</strong>. Todos los derechos reservados.
+        </p>
+        <div class="footer-links">
+          <button type="button" class="footer-link" data-legal="privacy">Política de privacidad</button>
+          <button type="button" class="footer-link" data-legal="terms">Términos y condiciones</button>
         </div>
       </div>
-      <div class="footer-legal">
-        <span class="footer-company">Desarrollo Tecnológico de Antequera S.A.S. de C.V.</span>
-        <span class="footer-product">ID · ACCESS &amp; IDENTITY</span>
+      <div class="footer-row footer-row-bottom">
+        <p class="footer-operator">
+          Operado tecnológicamente por <strong class="footer-strong">DESARROLLO TECNOLÓGICO DE ANTEQUERA S.A.S. DE C.V.</strong> (NAGUAL TECH STUDIO)
+        </p>
+        <div class="footer-brand">
+          <span class="footer-label">Desarrollado y respaldado por</span>
+          <span class="nagual-logo-wrap">
+            <img src="assets/NagualTechStudio.png" alt="Nagual Tech Studio" class="nagual-logo" />
+          </span>
+        </div>
       </div>
     </div>
   </footer>
+
+  <dialog id="legalDialog" class="legal-dialog">
+    <div class="legal-dialog-head">
+      <h3 id="legalDialogTitle"></h3>
+      <button type="button" id="legalDialogClose" class="btn small ghost">Cerrar</button>
+    </div>
+    <div id="legalDialogBody" class="legal-dialog-body"></div>
+  </dialog>
 
   <script src="app.js"></script>
 </body>

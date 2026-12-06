@@ -122,24 +122,129 @@ header[hidden] { display: none; }
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
 }
 
-.user-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
+.account-menu {
+  position: relative;
+}
+
+.account-btn {
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   background: var(--id-navy);
-  border: 1px solid var(--line);
-  font-size: 13.5px;
-  color: var(--id-gray-light);
+  border: 1px solid var(--line-strong);
+  color: var(--id-white);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.nav-btn {
-  padding: 8px 14px;
+.account-btn svg {
+  width: 21px;
+  height: 21px;
+  display: block;
+}
+
+.account-btn:hover,
+.account-menu.open .account-btn {
+  border-color: var(--id-green);
+  color: var(--id-green-light);
+  background: rgba(22, 168, 129, 0.12);
+  box-shadow: 0 0 0 3px rgba(22, 168, 129, 0.18);
+}
+
+.account-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  width: 248px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 8px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+  z-index: 60;
+}
+
+.account-dropdown[hidden] {
+  display: none;
+}
+
+.account-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-menu-name {
   font-size: 13.5px;
+  font-weight: 600;
+  color: var(--id-white);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--id-white);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.account-menu-item[hidden] {
+  display: none;
+}
+
+.account-menu-item svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: var(--id-gray-light);
+  transition: color 0.15s ease;
+}
+
+.account-menu-item:hover {
+  background: rgba(22, 168, 129, 0.12);
+  color: var(--id-green-light);
+}
+
+.account-menu-item:hover svg {
+  color: var(--id-green-light);
+}
+
+.account-menu-item.danger:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #FCA5A5;
+}
+
+.account-menu-item.danger:hover svg {
+  color: #FCA5A5;
+}
+
+.account-menu-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 6px 4px;
 }
 
 /* ---------- Layout ---------- */
@@ -480,14 +585,17 @@ pre {
 /* ---------- Footer ---------- */
 .site-footer {
   margin-top: auto;
-  border-top: 1px solid var(--line-strong);
-  background: rgba(11, 19, 32, 0.94);
+  border-top: 1px solid var(--line);
+  background: rgba(11, 19, 32, 0.92);
 }
 
 .footer-inner {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 14px 24px;
+  padding: 0 24px;
+}
+
+.footer-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -495,16 +603,64 @@ pre {
   flex-wrap: wrap;
 }
 
-.footer-brand {
+.footer-row-top {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.footer-row-bottom {
+  padding: 12px 0;
+}
+
+.footer-copy,
+.footer-operator {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--id-gray-light);
+  line-height: 1.5;
+}
+
+.footer-strong {
+  color: var(--id-white);
+  font-weight: 600;
+}
+
+.footer-links {
   display: inline-flex;
   align-items: center;
-  gap: 14px;
+  gap: 20px;
   flex-wrap: wrap;
 }
 
+.footer-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--id-gray-light);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.footer-link:hover {
+  color: var(--id-green-light);
+}
+
+.footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.footer-label {
+  font-size: 12.5px;
+  color: var(--id-gray-light);
+}
+
 .nagual-logo-wrap {
-  width: 154px;
-  height: 54px;
+  width: 114px;
+  height: 40px;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
@@ -513,63 +669,57 @@ pre {
 }
 
 .nagual-logo {
-  width: 165px;
-  height: 165px;
+  width: 124px;
+  height: 124px;
   object-fit: contain;
   display: block;
   flex-shrink: 0;
-  opacity: 0.96;
+  opacity: 0.95;
 }
 
-.footer-brand-copy {
+/* ---------- Legal Dialog ---------- */
+.legal-dialog {
+  max-width: 560px;
+  width: calc(100% - 32px);
+  padding: 22px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--id-white);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.legal-dialog::backdrop {
+  background: rgba(11, 19, 32, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.legal-dialog-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-left: 14px;
-  border-left: 1px solid var(--line-strong);
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 
-.footer-label {
-  font-size: 10.5px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
+.legal-dialog-head h3 {
+  margin: 0;
+}
+
+.legal-dialog-body {
+  font-size: 13.5px;
+  line-height: 1.6;
   color: var(--id-gray-light);
 }
 
-.footer-studio {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--id-white);
-  letter-spacing: 0.01em;
-}
-
-.footer-legal {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  text-align: right;
-}
-
-.footer-company {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--id-white);
-}
-
-.footer-product {
-  font-size: 10.5px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.15em;
-  color: var(--id-gray-light);
+.legal-dialog-body p {
+  margin: 0 0 10px;
 }
 
 @media (max-width: 720px) {
-  .topbar-inner { justify-content: center; }
-  .footer-inner { justify-content: center; text-align: center; }
+  .topbar-inner { justify-content: space-between; padding: 14px 18px; }
+  .footer-row { justify-content: center; text-align: center; }
   .footer-brand { justify-content: center; }
-  .footer-brand-copy { border-left: 0; padding-left: 0; align-items: center; }
-  .footer-legal { align-items: center; text-align: center; }
 }
