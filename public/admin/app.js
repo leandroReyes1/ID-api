@@ -548,9 +548,17 @@ async function tabIntegration(body, project, query = new URLSearchParams()) {
     ['GET', 'get', `${authApiUrl}/api/v1/jwks/${activeClientId}`, 'Clave pública RS256 (JWKS)'],
   ];
 
+  const allEndpointsText = [
+    `# Endpoints ID · Access & Identity — ${project.name} (${envLabel})`,
+    ...endpoints.map(([method, , url, desc]) => `${method.padEnd(5)} ${url}  # ${desc}`),
+  ].join('\n');
+
   const endpointsCard = h('div', { class: 'card' },
-    h('h3', {}, `Endpoints de API (${envLabel})`),
-    h('p', { class: 'muted' }, 'Envía siempre las cabeceras X-Client-Id y X-Client-Secret desde tu backend.'),
+    h('div', { class: 'row between', style: 'margin-bottom:10px' },
+      h('div', {},
+        h('h3', { style: 'margin:0' }, `Endpoints de API (${envLabel})`),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Envía siempre las cabeceras X-Client-Id y X-Client-Secret desde tu backend.')),
+      copyButton(allEndpointsText, 'Copiar todos')),
     h('div', { class: 'table-wrap' },
       h('table', {},
         h('thead', {}, h('tr', {}, ['Método', 'Endpoint', 'Uso', ''].map((t) => h('th', {}, t)))),
