@@ -10,8 +10,23 @@ export const loginSchema = {
 };
 export const refreshSchema = { refreshToken: s.string({ min: 10, max: 300 }) };
 export const changePasswordSchema = { currentPassword: s.string({ min: 1, max: 200 }), newPassword: password() };
-export const forgotPasswordSchema = { email: s.email() };
+export const forgotPasswordSchema = {
+  email: s.email(),
+  useRecoveryEmail: s.boolean({ optional: true }),
+};
 export const resetPasswordSchema = { token: s.string({ min: 10, max: 200 }), newPassword: password() };
+export const requestEmailChangeSchema = {
+  newEmail: s.email(),
+  currentPassword: s.string({ min: 1, max: 200 }),
+  sendTo: s.enum({ values: ['new_email', 'recovery_email'], optional: true }),
+};
+export const confirmEmailChangeSchema = {
+  code: s.string({ min: 6, max: 12, trim: true }),
+};
+export const updateRecoveryEmailSchema = {
+  recoveryEmail: s.email({ optional: true, nullable: true, emptyAsNull: true }),
+  currentPassword: s.string({ min: 1, max: 200 }),
+};
 
 const httpUrl = () =>
   s.string({ max: 500, trim: true, optional: true, nullable: true, emptyAsNull: true, pattern: /^https?:\/\//i, patternMessage: 'debe empezar por http:// o https://' });
@@ -19,6 +34,7 @@ const httpUrl = () =>
 // ---------- API de proyectos (/api/v1/users) ----------
 export const provisionUserSchema = {
   email: s.email({ optional: true }),
+  recoveryEmail: s.email({ optional: true, nullable: true, emptyAsNull: true }),
   username: s.string({ min: 1, max: 64, trim: true, pattern: /^[^\s@]+$/, patternMessage: 'no puede contener espacios ni "@"', optional: true }),
   name: s.string({ min: 1, max: 120, trim: true, optional: true }),
   role: s.string({ min: 1, max: 50, trim: true, optional: true }),
@@ -128,6 +144,7 @@ const username = (opts = {}) =>
 export const createUserSchema = {
   username: username({ optional: true }),
   email: s.email({ optional: true }),
+  recoveryEmail: s.email({ optional: true, nullable: true, emptyAsNull: true }),
   password: password(),
   roleId: s.string({ max: 64, optional: true, nullable: true, emptyAsNull: true }),
   mustChangePassword: s.boolean({ optional: true }),
@@ -137,6 +154,7 @@ export const createUserSchema = {
 export const updateUserSchema = {
   username: username({ optional: true }),
   email: s.email({ optional: true, nullable: true, emptyAsNull: true }),
+  recoveryEmail: s.email({ optional: true, nullable: true, emptyAsNull: true }),
   password: password({ optional: true }),
   roleId: s.string({ max: 64, optional: true, nullable: true, emptyAsNull: true }),
   isActive: s.boolean({ optional: true }),

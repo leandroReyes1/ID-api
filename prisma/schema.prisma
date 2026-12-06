@@ -98,6 +98,7 @@ model User {
   projectId          String
   username           String
   email              String?
+  recoveryEmail      String?
   passwordHash       String
   roleId             String?
   isActive                Boolean   @default(true)
@@ -107,6 +108,10 @@ model User {
   lockedUntil        DateTime?
   resetTokenHash     String?
   resetTokenExpiry   DateTime?
+  pendingEmail       String?
+  emailCodeHash      String?
+  emailCodeExpiry    DateTime?
+  emailCodeAttempts  Int       @default(0)
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -153,6 +158,10 @@ model AdminUser {
   isActive         Boolean   @default(true)
   resetTokenHash   String?
   resetTokenExpiry DateTime?
+  pendingEmail     String?
+  emailCodeHash    String?
+  emailCodeExpiry  DateTime?
+  emailCodeAttempts Int      @default(0)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @default(now()) @updatedAt
 

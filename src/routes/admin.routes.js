@@ -20,6 +20,8 @@ router.use(requireAdmin);
 router.get('/me', c.adminMe);
 router.patch('/profile', c.adminUpdateProfile);
 router.post('/change-password', c.adminChangePassword);
+router.post('/request-email-change', adminResetLimiter, c.adminRequestEmailChange);
+router.post('/confirm-email-change', adminResetLimiter, c.adminConfirmEmailChange);
 router.get('/connection-info', c.connectionInfo);
 
 // Colaboradores (exclusivo de owner)

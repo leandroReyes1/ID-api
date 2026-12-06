@@ -17,6 +17,7 @@ const serializeProvisionedUser = (user) => ({
   id: user.id,
   username: user.username,
   email: user.email,
+  recoveryEmail: user.recoveryEmail ?? null,
   role: user.role?.name ?? null,
   isActive: user.isActive,
   mustChangePassword: Boolean(user.mustChangePassword),
@@ -67,6 +68,9 @@ export const provisionUser = async (req, res) => {
   if (!username) {
     throw badRequest('Indica un correo o un nombre de usuario', 'VALIDATION_ERROR');
   }
+  if (body.recoveryEmail && body.email && body.recoveryEmail === body.email) {
+    throw badRequest('El correo de recuperación debe ser distinto al correo principal', 'SAME_EMAIL');
+  }
 
   let roleId = null;
   if (body.role) {
@@ -91,6 +95,7 @@ export const provisionUser = async (req, res) => {
       projectId: project.id,
       username,
       email: body.email ?? null,
+      recoveryEmail: body.recoveryEmail ?? null,
       passwordHash: await hashPassword(plainPassword),
       roleId,
       isActive: true,

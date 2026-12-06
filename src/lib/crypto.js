@@ -2,6 +2,8 @@ import crypto from 'crypto';
 
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('hex');
 
+export const generateNumericCode = () => String(crypto.randomInt(100000, 1000000));
+
 export const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 export const safeEqual = (a, b) => {

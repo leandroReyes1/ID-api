@@ -11,6 +11,9 @@ import {
   changePassword,
   forgotPassword,
   resetPassword,
+  requestEmailChange,
+  confirmEmailChange,
+  updateRecoveryEmail,
 } from '../controllers/auth.controller.js';
 
 const router = Router();
@@ -25,6 +28,9 @@ router.post('/logout-all', logoutAll);
 router.post('/verify', verify);
 router.get('/me', me);
 router.post('/change-password', changePassword);
+router.post('/request-email-change', resetLimiter, requestEmailChange);
+router.post('/confirm-email-change', resetLimiter, confirmEmailChange);
+router.patch('/recovery-email', updateRecoveryEmail);
 router.post('/forgot-password', resetLimiter, forgotPassword);
 router.post('/reset-password', resetLimiter, resetPassword);
 

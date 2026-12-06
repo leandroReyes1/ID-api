@@ -35,13 +35,14 @@ export const requireAdmin = async (req, res, next) => {
 
   const admin = await prisma.adminUser.findUnique({
     where: { id: decoded.sub },
-    select: { id: true, name: true, email: true, role: true, isActive: true, createdAt: true },
+    select: { id: true, name: true, email: true, role: true, isActive: true, pendingEmail: true, emailCodeExpiry: true, createdAt: true },
   });
   if (!admin || !admin.isActive) {
     throw unauthorized('Sesión de administrador inválida o desactivada', 'ADMIN_SESSION_INVALID');
   }
 
-  req.admin = { id: admin.id, name: admin.name, email: admin.email, role: admin.role, createdAt: admin.createdAt };
+  const activePending = admin.pendingEmail && admin.emailCodeExpiry && admin.emailCodeExpiry > new Date() ? admin.pendingEmail : null;
+  req.admin = { id: admin.id, name: admin.name, email: admin.email, role: admin.role, pendingEmail: activePending, createdAt: admin.createdAt };
   next();
 };
 

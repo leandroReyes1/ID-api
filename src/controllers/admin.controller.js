@@ -1,12 +1,12 @@
 import prisma from '../lib/prisma.js';
 import { hashPassword, comparePassword, dummyCompare, validatePassword } from '../lib/password.js';
-import { generateClientCredentials, generateLiveClientCredentials, randomToken, sha256, slugify } from '../lib/crypto.js';
+import { generateClientCredentials, generateLiveClientCredentials, randomToken, sha256, safeEqual, generateNumericCode, slugify } from '../lib/crypto.js';
 import { generateProjectKeys } from '../lib/keys.js';
 import { signAdminToken, ADMIN_COOKIE, adminCookieOptions } from '../middlewares/admin.middleware.js';
 import { config } from '../config/env.js';
 import { AppError, badRequest, notFound, unauthorized } from '../lib/errors.js';
 import { encryptSecret } from '../lib/secretBox.js';
-import { sendTestEmail, sendAdminResetPasswordEmail } from '../lib/email.js';
+import { sendTestEmail, sendAdminResetPasswordEmail, sendAdminEmailChangeCodeEmail } from '../lib/email.js';
 import { logger } from '../lib/logger.js';
 import { validate } from '../lib/validate.js';
 import * as schemas from '../lib/schemas.js';
@@ -29,8 +29,11 @@ const serializeProject = ({
   liveJwksUrl: project.liveClientId ? `${config.publicApiUrl || ''}/api/v1/jwks/${project.liveClientId}` : null,
 });
 
-const serializeUser = ({ passwordHash, resetTokenHash, resetTokenExpiry, ...user }) => user;
-const serializeAdmin = ({ passwordHash, resetTokenHash, resetTokenExpiry, ...admin }) => admin;
+const serializeUser = ({ passwordHash, resetTokenHash, resetTokenExpiry, emailCodeHash, emailCodeExpiry, emailCodeAttempts, ...user }) => user;
+const serializeAdmin = ({ passwordHash, resetTokenHash, resetTokenExpiry, emailCodeHash, emailCodeExpiry, emailCodeAttempts, ...admin }) => ({
+  ...admin,
+  pendingEmail: admin.pendingEmail && emailCodeExpiry && emailCodeExpiry > new Date() ? admin.pendingEmail : null,
+});
 
 const normalizeOrigin = (value) => {
   try {
@@ -129,6 +132,94 @@ export const adminChangePassword = async (req, res) => {
 
   await prisma.adminUser.update({ where: { id: admin.id }, data: { passwordHash: await hashPassword(newPassword) } });
   return res.json({ message: 'Contraseña actualizada' });
+};
+
+// Solicitar cambio de correo del administrador/colaborador: envía código OTP de 6 dígitos
+export const adminRequestEmailChange = async (req, res) => {
+  const { newEmail, currentPassword } = validate(schemas.requestEmailChangeSchema, req.body);
+
+  const admin = await prisma.adminUser.findUnique({ where: { id: req.admin.id } });
+  if (!admin || !(await comparePassword(currentPassword, admin.passwordHash))) {
+    throw unauthorized('La contraseña actual es incorrecta', 'INVALID_CREDENTIALS');
+  }
+  if (admin.email.toLowerCase() === newEmail) {
+    throw badRequest('El nuevo correo es igual a tu correo actual', 'SAME_EMAIL');
+  }
+
+  const existing = await prisma.adminUser.findUnique({ where: { email: newEmail }, select: { id: true } });
+  if (existing) throw new AppError(409, 'EMAIL_IN_USE', 'Ese correo ya está registrado por otra cuenta del panel');
+
+  const code = generateNumericCode();
+  await prisma.adminUser.update({
+    where: { id: admin.id },
+    data: {
+      pendingEmail: newEmail,
+      emailCodeHash: sha256(code),
+      emailCodeExpiry: new Date(Date.now() + 15 * 60 * 1000),
+      emailCodeAttempts: 0,
+    },
+  });
+
+  try {
+    await sendAdminEmailChangeCodeEmail(newEmail, admin.name, code);
+  } catch (error) {
+    await prisma.adminUser.update({
+      where: { id: admin.id },
+      data: { pendingEmail: null, emailCodeHash: null, emailCodeExpiry: null, emailCodeAttempts: 0 },
+    });
+    logger.error('admin_email_change_send_failed', { adminId: admin.id, error });
+    throw new AppError(502, 'EMAIL_DELIVERY_FAILED', `No se pudo enviar el código de verificación: ${error.message}`);
+  }
+
+  return res.json({
+    message: 'Te enviamos un código de 6 dígitos a tu nuevo correo',
+    pendingEmail: newEmail,
+    expiresInMinutes: 15,
+  });
+};
+
+// Confirmar cambio de correo del administrador con el código de 6 dígitos (máx. 3 intentos)
+export const adminConfirmEmailChange = async (req, res) => {
+  const { code } = validate(schemas.confirmEmailChangeSchema, req.body);
+  const cleanCode = code.replace(/\s+/g, '');
+
+  const admin = await prisma.adminUser.findUnique({ where: { id: req.admin.id } });
+  if (!admin || !admin.pendingEmail || !admin.emailCodeHash || !admin.emailCodeExpiry || admin.emailCodeExpiry <= new Date()) {
+    throw badRequest('No hay un cambio de correo pendiente o el código expiró', 'INVALID_EMAIL_CODE');
+  }
+
+  if (!/^\d{6}$/.test(cleanCode) || !safeEqual(sha256(cleanCode), admin.emailCodeHash)) {
+    const nextAttempts = (admin.emailCodeAttempts || 0) + 1;
+    if (nextAttempts >= 3) {
+      await prisma.adminUser.update({
+        where: { id: admin.id },
+        data: { pendingEmail: null, emailCodeHash: null, emailCodeExpiry: null, emailCodeAttempts: 0 },
+      });
+      throw badRequest('Demasiados intentos fallidos. Solicita un nuevo código.', 'EMAIL_CODE_EXHAUSTED');
+    }
+    await prisma.adminUser.update({ where: { id: admin.id }, data: { emailCodeAttempts: nextAttempts } });
+    throw badRequest(`Código incorrecto (intento ${nextAttempts} de 3)`, 'INVALID_EMAIL_CODE');
+  }
+
+  const conflict = await prisma.adminUser.findUnique({ where: { email: admin.pendingEmail }, select: { id: true } });
+  if (conflict && conflict.id !== admin.id) {
+    throw new AppError(409, 'EMAIL_IN_USE', 'Ese correo ya fue registrado por otra cuenta');
+  }
+
+  const updated = await prisma.adminUser.update({
+    where: { id: admin.id },
+    data: {
+      email: admin.pendingEmail,
+      pendingEmail: null,
+      emailCodeHash: null,
+      emailCodeExpiry: null,
+      emailCodeAttempts: 0,
+    },
+  });
+
+  // Re-emitimos la cookie JWT con el nuevo correo para mantener la sesión activa
+  res.cookie(ADMIN_COOKIE, signAdminToken(updated), adminCookieOptions);
+  return res.json({ message: 'Correo actualizado correctamente', admin: serializeAdmin(updated) });
 };
 
 // ---------- Colaboradores del panel (solo role: owner) ----------
@@ -475,6 +566,7 @@ export const createUser = async (req, res) => {
       projectId: project.id,
       username,
       email: body.email ?? null,
+      recoveryEmail: body.recoveryEmail ?? null,
       passwordHash: await hashPassword(body.password),
       roleId,
       mustChangePassword: Boolean(body.mustChangePassword),
@@ -495,6 +587,7 @@ export const updateUser = async (req, res) => {
 
   if (body.username !== undefined) data.username = body.username.toLowerCase();
   if (body.email !== undefined) data.email = body.email; // string | null
+  if (body.recoveryEmail !== undefined) data.recoveryEmail = body.recoveryEmail; // string | null
   if (body.isActive !== undefined) data.isActive = body.isActive;
   if (body.mustChangePassword !== undefined) data.mustChangePassword = body.mustChangePassword;
   if (body.recommendPasswordChange !== undefined) data.recommendPasswordChange = body.recommendPasswordChange;

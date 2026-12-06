@@ -208,3 +208,42 @@ export const sendAdminResetPasswordEmail = async (to, adminName, resetToken) => 
     }
   );
 };
+
+const formatOtp = (code) => `${String(code).slice(0, 3)} ${String(code).slice(3)}`;
+
+// Código OTP de 6 dígitos para confirmar cambio de correo de un usuario de proyecto (ej. MiStudio)
+export const sendEmailChangeCodeEmail = async (project, { to, code, recipientName }) => {
+  const safeProject = escapeHtml(project.name);
+  const greeting = recipientName ? `Hola ${escapeHtml(recipientName)},` : 'Hola,';
+  const spaced = escapeHtml(formatOtp(code));
+
+  await sendMail(project, {
+    to,
+    subject: `Código de verificación para cambiar correo — ${project.name}`,
+    html: `
+      <div style="font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;max-width:520px;margin:0 auto;background:#0F1B2E;color:#FFFFFF;border-radius:12px;overflow:hidden;">
+        <div style="padding:20px 26px;background:#0B1320;border-bottom:2px solid #16A881;">
+          <strong style="font-size:18px;letter-spacing:.4px;">${safeProject}</strong>
+          <span style="color:#9AA6B6;font-size:11px;letter-spacing:1.4px;margin-left:8px;">VERIFICACIÓN DE CORREO</span>
+        </div>
+        <div style="padding:28px;">
+          <h2 style="margin:0 0 12px;color:#FFFFFF;">Confirma tu nuevo correo electrónico</h2>
+          <p style="color:#9AA6B6;">${greeting}</p>
+          <p style="color:#E2E8F0;">Ingresa el siguiente código de 6 dígitos en tu panel para completar el cambio de correo:</p>
+          <div style="margin:22px 0;padding:18px;background:#0B1320;border:1px solid #16A881;border-radius:10px;text-align:center;">
+            <span style="font-family:ui-monospace,Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:6px;color:#2BD09A;">${spaced}</span>
+          </div>
+          <p style="font-size:12.5px;color:#9AA6B6;">Este código expira en <strong>15 minutos</strong> y admite máximo 3 intentos.</p>
+          <p style="font-size:12px;color:#5B6678;margin-top:16px;">Si no solicitaste cambiar tu correo, ignora este mensaje.</p>
+        </div>
+      </div>
+    `,
+  });
+};
+
+// Código OTP de 6 dígitos para confirmar cambio de correo de un administrador del panel ID
+export const sendAdminEmailChangeCodeEmail = async (to, adminName, code) =>
+  sendEmailChangeCodeEmail(
+    { name: 'ID · Access & Identity', mailFromName: 'ID · Access & Identity', mailFromEmail: config.smtp.user },
+    { to, code, recipientName: adminName }
+  );

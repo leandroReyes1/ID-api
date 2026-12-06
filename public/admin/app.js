@@ -404,10 +404,11 @@ const res = await fetch('${authApiUrl}/api/v1/users/provision', {
   },
   body: JSON.stringify({
     email: 'recepcion@miempresa.com',
+    recoveryEmail: 'respaldo@gmail.com', // opcional: correo de recuperación
     name: 'Ana Recepción',
-    role: 'staff',                     // 'admin' o 'staff'
-    sendEmail: true,                   // envía clave temporal por correo
-    passwordChangeMode: 'recommended', // 'recommended' | 'required' | 'none'
+    role: 'staff',                       // 'admin' o 'staff'
+    sendEmail: true,                     // envía clave temporal por correo
+    passwordChangeMode: 'recommended',   // 'recommended' | 'required' | 'none'
   }),
 });`;
 }
@@ -438,11 +439,6 @@ async function showProject(id, tab = 'integration', query = new URLSearchParams(
       ['integration', 'Claves e integración'],
       ['prompt', 'Instrucciones IA'],
       ['users', 'Usuarios'],
-      ['origins', 'Dominios'],
-      ['roles', 'Roles'],
-      ['sessions', 'Sesiones'],
-      ['settings', 'Ajustes'],
-      ['audit', 'Auditoría'],
     ].map(([key, label]) => h('a', { href: `#/p/${id}/${key}`, class: `tab ${tab === key ? 'active' : ''}` }, label)));
 
   const headerRight = h('div', { class: 'row' },
@@ -563,7 +559,11 @@ async function tabIntegration(body, project, query = new URLSearchParams()) {
     ['POST', 'post', `${authApiUrl}/api/v1/auth/refresh`, 'Renovar access token (15 min)'],
     ['POST', 'post', `${authApiUrl}/api/v1/auth/verify`, 'Verificar access token'],
     ['POST', 'post', `${authApiUrl}/api/v1/auth/logout`, 'Cerrar sesión'],
-    ['POST', 'post', `${authApiUrl}/api/v1/auth/forgot-password`, 'Enviar enlace de recuperación'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/change-password`, 'Cambiar contraseña (requiere actual)'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/request-email-change`, 'Solicitar cambio de correo (envía código OTP)'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/confirm-email-change`, 'Confirmar cambio de correo con código OTP'],
+    ['PATCH', 'patch', `${authApiUrl}/api/v1/auth/recovery-email`, 'Registrar o cambiar correo de recuperación'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/forgot-password`, 'Enviar enlace de recuperación (principal o respaldo)'],
     ['POST', 'post', `${authApiUrl}/api/v1/users/provision`, 'Crear usuario / staff desde tu backend'],
     ['PATCH', 'patch', `${authApiUrl}/api/v1/users/:userId/status`, 'Activar o suspender usuario por API'],
     ['GET', 'get', `${authApiUrl}/api/v1/jwks/${activeClientId}`, 'Clave pública RS256 (JWKS)'],
@@ -619,18 +619,18 @@ function buildAiPrompt(project, { env, scope, stack }) {
   const includeProvision = scope === 'full' || scope === 'provision';
 
   const lines = [
-    `Actúa como un ingeniero de software senior experto en seguridad y autenticación.`,
-    `Necesito que integres el proyecto "${project.name}" con nuestro servidor centralizado de identidad **ID · Access & Identity**.`,
+    `Actúa como un ingeniero de software senior full-stack especialista en seguridad e identidad.`,
+    `Implementa en el proyecto "${project.name}" la integración completa con nuestro servidor centralizado de autenticación **ID · Access & Identity**, desde la estructura del Login y protección de roles hasta el perfil del usuario, cambio de correo con código OTP y recuperación de acceso.`,
     '',
-    `## 1. Contexto y credenciales (${envLabel})`,
-    `- **Servicio de identidad:** ${authApiUrl}`,
-    `- **Entorno actual:** ${envLabel}`,
+    `## 1. Credenciales y entorno (${envLabel})`,
+    `- **URL base de ID:** ${authApiUrl}`,
+    `- **Entorno:** ${envLabel}`,
     `- **AUTH_CLIENT_ID:** \`${clientId}\``,
     `- **JWKS público (RS256):** ${jwksUrl}`,
-    `- **Roles configurados en ID:** \`${rolesText}\``,
-    ...(stack ? [`- **Stack / notas del proyecto:** ${stack}`] : []),
+    `- **Roles del proyecto:** \`${rolesText}\``,
+    ...(stack ? [`- **Stack / contexto del proyecto:** ${stack}`] : []),
     '',
-    `Agrega estas variables al archivo \`.env\` del backend (NUNCA expongas \`AUTH_CLIENT_SECRET\` en el frontend ni lo subas a Git):`,
+    `Configura estas variables en el \`.env\` del backend (NUNCA expongas \`AUTH_CLIENT_SECRET\` al navegador ni lo subas a Git):`,
     '```env',
     `AUTH_API_URL=${authApiUrl}`,
     `AUTH_CLIENT_ID=${clientId}`,
@@ -638,61 +638,105 @@ function buildAiPrompt(project, { env, scope, stack }) {
     '```',
     '',
     `## 2. Reglas de arquitectura obligatorias`,
-    `1. **NO guardes contraseñas** ni crees un sistema de login propio en la base de datos de "${project.name}". Toda autenticación, hash bcrypt, sesiones, bloqueo por intentos fallidos y recuperación de contraseña la gestiona **ID**.`,
-    `2. Todas las llamadas hacia \`${authApiUrl}\` deben hacerse **desde el backend** del proyecto enviando las cabeceras:`,
+    `1. **Cero contraseñas locales:** NO guardes contraseñas ni construyas tablas propias de login/sesiones en la BD de "${project.name}". Toda autenticación, hash bcrypt, sesiones rotativas, bloqueo por fuerza bruta y correos de verificación los gestiona **ID**.`,
+    `2. **Comunicación servidor → servidor:** Todas las peticiones a \`${authApiUrl}\` deben salir desde el backend de "${project.name}" incluyendo siempre:`,
+    `   - \`Content-Type: application/json\``,
     `   - \`X-Client-Id: process.env.AUTH_CLIENT_ID\``,
     `   - \`X-Client-Secret: process.env.AUTH_CLIENT_SECRET\``,
-    `3. **Política de seguridad fija en ID:**`,
-    `   - Access token JWT (RS256): **15 minutos** de vida.`,
-    `   - Refresh token rotativo: **24 horas** de sesión.`,
+    `3. **Regla fija de seguridad en ID:**`,
+    `   - Access token JWT (RS256): **15 minutos**.`,
+    `   - Refresh token rotativo: **24 horas**.`,
     `   - Bloqueo temporal automático tras **3 intentos fallidos** (15 minutos).`,
     `   - Contraseña mínima: **8 caracteres**.`,
-    `4. **Separación de roles (\`admin\` vs \`staff\`):**`,
-    `   - \`admin\`: control total dentro de "${project.name}" (incluyendo gestión de configuración y creación/suspensión de personal \`staff\`).`,
-    `   - \`staff\`: panel operativo limitado (recepción/atención/caja). Oculta opciones administrativas en el frontend **y valida permisos también en el backend** devolviendo \`403 Forbidden\` en rutas restringidas.`,
-    `   - En la base de datos propia de "${project.name}" guarda únicamente el \`auth_user_id\` (el \`user.id\` / \`sub\` que entrega ID) asociado a los datos del negocio (ej. sucursal/estudio/turno).`,
+    `4. **Roles y separación de permisos (\`admin\` vs \`staff\`):**`,
+    `   - \`admin\`: acceso total al panel de "${project.name}", configuración del negocio y creación/suspensión de personal \`staff\`.`,
+    `   - \`staff\`: panel operativo limitado (recepción/atención/caja). Oculta módulos administrativos en UI **y protege cada ruta restringida en el backend devolviendo \`403 Forbidden\`**.`,
+    `   - En la BD de "${project.name}" guarda únicamente el \`auth_user_id\` (\`user.id\` / \`sub\` devuelto por ID) enlazado al registro de negocio (sucursal/estudio/perfil interno).`,
     '',
-    `## 3. Endpoints de ID a implementar`,
   ];
 
   if (includeAuth) {
     lines.push(
-      `- \`POST ${authApiUrl}/api/v1/auth/login\` → Body: \`{ "identifier": "correo_o_usuario", "password": "..." }\``,
-      `  Devuelve: \`{ token, refreshToken, tokenType, expiresIn, sessionExpiresAt, user: { id, username, email, role, mustChangePassword, recommendPasswordChange } }\``,
-      `- \`POST ${authApiUrl}/api/v1/auth/refresh\` → Body: \`{ "refreshToken": "..." }\` (rota el refresh token y devuelve uno nuevo + access token nuevo).`,
-      `- \`POST ${authApiUrl}/api/v1/auth/verify\` → Header \`Authorization: Bearer <token>\` (o verificar firma RS256 localmente con \`${jwksUrl}\`).`,
-      `- \`POST ${authApiUrl}/api/v1/auth/logout\` → Body: \`{ "refreshToken": "..." }\` (revoca la sesión actual).`,
-      `- \`POST ${authApiUrl}/api/v1/auth/change-password\` → Header \`Authorization: Bearer <token>\`, Body: \`{ "currentPassword": "...", "newPassword": "..." }\`.`,
-      `- \`POST ${authApiUrl}/api/v1/auth/forgot-password\` → Body: \`{ "email": "..." }\`.`,
-      `- \`POST ${authApiUrl}/api/v1/auth/reset-password\` → Body: \`{ "token": "...", "newPassword": "..." }\`.`
+      `## 3. Estructura completa del Login y Sesiones`,
+      `### 3.1 Pantalla \`/login\``,
+      `- Campos: **Correo electrónico o usuario** (\`identifier\`) y **Contraseña** (\`password\`) con botón de ver/ocultar contraseña (ícono de ojo).`,
+      `- Enlace visible **¿Olvidaste tu contraseña?** → \`/forgot-password\`.`,
+      `- Manejo claro de errores: \`401\` ("Credenciales inválidas o cuenta bloqueada temporalmente") y \`429\` ("Demasiados intentos, espera 15 minutos").`,
+      `- Al iniciar sesión con éxito:`,
+      `  - Si \`user.mustChangePassword === true\` → redirigir obligatoriamente a \`/change-password?first=1\`.`,
+      `  - Si \`user.recommendPasswordChange === true\` → mostrar un banner no bloqueante sugiriendo cambiar la contraseña temporal.`,
+      `  - Redirigir según \`user.role\` (\`admin\` → panel completo; \`staff\` → vista operativa limitada).`,
+      '',
+      `### 3.2 Rutas proxy y cookies en el backend de "${project.name}"`,
+      `- \`POST /api/auth/login\` → reenvía \`{ identifier, password }\` a \`POST ${authApiUrl}/api/v1/auth/login\`.`,
+      `  - Respuesta de ID: \`{ token, refreshToken, tokenType, expiresIn, sessionExpiresAt, user: { id, username, email, recoveryEmail, role, mustChangePassword, recommendPasswordChange } }\`.`,
+      `  - Guarda \`token\` (15 min) y \`refreshToken\` (24 h) en cookies \`HttpOnly\`, \`SameSite=Lax\` y \`Secure\` en producción. Devuelve solo \`{ user }\` al frontend.`,
+      `- \`POST /api/auth/refresh\` → toma el \`refreshToken\` de la cookie, llama a \`POST ${authApiUrl}/api/v1/auth/refresh\` y reemplaza ambas cookies con los tokens nuevos (rotación). Si ID devuelve \`401\`, borra cookies y redirige a \`/login\`.`,
+      `- \`POST /api/auth/logout\` → llama a \`POST ${authApiUrl}/api/v1/auth/logout\` con \`{ refreshToken }\` y borra cookies.`,
+      `- \`POST /api/auth/logout-all\` → llama a \`POST ${authApiUrl}/api/v1/auth/logout-all\` (Header \`Authorization: Bearer <token>\`) para cerrar todos los dispositivos.`,
+      `- \`GET /api/auth/me\` → consulta \`GET ${authApiUrl}/api/v1/auth/me\` (Header \`Authorization: Bearer <token>\`) para hidratar la sesión actual.`,
+      `- **Middlewares obligatorios:**`,
+      `  - \`requireAuth\`: lee \`token\` de la cookie, valida contra \`POST ${authApiUrl}/api/v1/auth/verify\` (o firma RS256 con \`${jwksUrl}\`). Si expiró pero existe \`refreshToken\`, intenta refrescar automáticamente una vez.`,
+      `  - \`requireRole(...roles)\`: verifica que \`req.user.role\` esté permitido (ej. \`requireRole('admin')\`); si no, responde \`403 Forbidden\`.`,
+      '',
+      `## 4. Editar perfil: Contraseña, Cambio de correo (OTP) y Correo de recuperación`,
+      `- **Cambiar contraseña (\`/change-password\` y pestaña en Perfil):**`,
+      `  - Pide contraseña actual, nueva contraseña (mín. 8 chars) y confirmación (con ojito).`,
+      `  - Backend llama a \`POST ${authApiUrl}/api/v1/auth/change-password\` con \`Authorization: Bearer <token>\` y \`{ currentPassword, newPassword }\` (cierra otras sesiones activas automáticamente).`,
+      `- **Cambiar correo electrónico en 2 pasos (verificación por código de 6 dígitos):**`,
+      `  - **Paso 1 (solicitar código):** formulario con \`Nuevo correo\`, \`Contraseña actual\` y opción de destino (\`sendTo: "new_email"\` por defecto, o \`"recovery_email"\` si el usuario elige recibir el código en su correo de recuperación).`,
+      `    - Backend llama a \`POST ${authApiUrl}/api/v1/auth/request-email-change\` con \`Authorization: Bearer <token>\` y \`{ newEmail, currentPassword, sendTo }\`.`,
+      `    - ID envía un código OTP de 6 dígitos (válido 15 min) y responde \`{ message, pendingEmail, sentTo, expiresInMinutes: 15 }\`.`,
+      `  - **Paso 2 (ingresar código):** al recibir \`200 OK\`, mostrar el campo numérico de 6 dígitos para que el usuario ingrese el código recibido.`,
+      `    - Backend llama a \`POST ${authApiUrl}/api/v1/auth/confirm-email-change\` con \`Authorization: Bearer <token>\` y \`{ code }\`.`,
+      `    - Máximo 3 intentos fallidos (si falla 3 veces devuelve \`EMAIL_CODE_EXHAUSTED\` y debe solicitar uno nuevo). Al confirmar devuelve \`{ message, user }\` con el correo actualizado.`,
+      `- **Correo de recuperación en el perfil:**`,
+      `  - Mostrar \`user.recoveryEmail\` actual y permitir agregarlo o actualizarlo llamando a \`PATCH ${authApiUrl}/api/v1/auth/recovery-email\` con \`Authorization: Bearer <token>\` y \`{ recoveryEmail, currentPassword }\`.`,
+      '',
+      `## 5. Recuperación de contraseña (\`/forgot-password\` y \`/reset-password\`)`,
+      `- **Pantalla \`/forgot-password\`:**`,
+      `  - Formulario con campo de correo electrónico y opción **"¿Perdiste acceso a tu correo principal? Enviar a mi correo de recuperación"** (\`useRecoveryEmail: true\`).`,
+      `  - Backend llama a \`POST ${authApiUrl}/api/v1/auth/forgot-password\` con \`{ email, useRecoveryEmail }\`.`,
+      `  - Nota: ID acepta tanto el correo principal (con \`useRecoveryEmail: true\` lo redirige al correo de respaldo) como escribir directamente el correo de recuperación.`,
+      `  - Mostrar siempre mensaje genérico al usuario ("Si el correo está registrado, enviamos un enlace de recuperación válido por 15 minutos").`,
+      `- **Pantalla \`/reset-password\`:**`,
+      `  - Lee \`?token=...\` de la URL, pide \`Nueva contraseña\` y \`Confirmar contraseña\` (mín. 8 chars, con ojito).`,
+      `  - Backend llama a \`POST ${authApiUrl}/api/v1/auth/reset-password\` con \`{ token, newPassword }\`.`,
+      `  - Al responder \`200 OK\`, mostrar confirmación y redirigir a \`/login\`.`,
+      ''
     );
   }
 
   if (includeProvision) {
     lines.push(
-      `- \`POST ${authApiUrl}/api/v1/users/provision\` → Header \`Idempotency-Key: <clave-unica>\`, Body: \`{ "email": "...", "name": "...", "role": "staff", "sendEmail": true, "passwordChangeMode": "recommended" }\``,
-      `  Crea el usuario en ID con contraseña temporal segura, envía correo de bienvenida y devuelve \`{ user, temporaryPassword }\` (usa \`role: "admin"\` para dueños tras pago o \`role: "staff"\` cuando un admin da de alta a su personal).`,
-      `- \`PATCH ${authApiUrl}/api/v1/users/:userId/status\` → Body: \`{ "isActive": false }\` (suspende o reactiva la cuenta y revoca todas sus sesiones activas al instante).`
+      `## ${includeAuth ? '6' : '3'}. Suscripción / Alta de clientes y gestión de personal \`staff\` por API`,
+      `- **Al suscribirse un cliente (\`role: "admin"\`):**`,
+      `  - En el formulario de suscripción/registro pide **correo principal** y **correo de recuperación (\`recoveryEmail\`)** para que quede guardado desde el inicio.`,
+      `  - Desde el backend (ej. tras confirmar pago) llama a \`POST ${authApiUrl}/api/v1/users/provision\` con cabecera \`Idempotency-Key: <id-unico-pago>\`:`,
+      '```json',
+      '{',
+      '  "email": "dueno@negocio.com",',
+      '  "recoveryEmail": "respaldo@gmail.com",',
+      '  "name": "Nombre del cliente",',
+      '  "role": "admin",',
+      '  "sendEmail": true,',
+      '  "passwordChangeMode": "recommended"',
+      '}',
+      '```',
+      `  - Guarda el \`user.id\` devuelto como \`auth_user_id\` en la BD de "${project.name}".`,
+      `- **Panel del \`admin\` para dar de alta y suspender personal \`staff\` (recepcionistas/trabajadores):**`,
+      `  - Solo visible y permitido para \`role === 'admin'\`.`,
+      `  - Alta: llama a \`POST ${authApiUrl}/api/v1/users/provision\` con \`role: "staff"\`, \`email\`, \`recoveryEmail\` (opcional) y \`name\`, guardando \`auth_user_id\` ligado al negocio del admin.`,
+      `  - Suspender / reactivar: llama a \`PATCH ${authApiUrl}/api/v1/users/:userId/status\` con \`{ "isActive": false }\` (ID revoca todas las sesiones activas de ese trabajador al instante).`,
+      ''
     );
   }
 
   lines.push(
-    '',
-    `## 4. Entregables que debes construir`,
-    ...(includeAuth
-      ? [
-          `- Cliente/servicio backend para comunicarse con **ID** leyendo \`AUTH_API_URL\`, \`AUTH_CLIENT_ID\` y \`AUTH_CLIENT_SECRET\` desde \`.env\`.`,
-          `- Endpoints propios en el backend para login, refresh automático, logout, cambio de contraseña y recuperación (guardando tokens en cookies \`HttpOnly\`, \`SameSite=Lax\` y \`Secure\` en producción).`,
-          `- Middlewares \`requireAuth\` y \`requireRole('admin')\` / \`requireRole('admin', 'staff')\` que lean el usuario y rol verificados desde el token de ID.`,
-          `- Manejo en UI de \`mustChangePassword\` (redirigir a cambiar clave) y \`recommendPasswordChange\` (banner sugerido), además de ocultar módulos administrativos cuando \`user.role === 'staff'\`.`,
-        ]
-      : []),
-    ...(includeProvision
-      ? [
-          `- Flujo en el backend protegido para \`admin\` (o webhook de pago) que llame a \`POST /api/v1/users/provision\` con \`Idempotency-Key\`, guarde el \`auth_user_id\` en nuestra BD y permita activar/desactivar cuentas con \`PATCH /api/v1/users/:userId/status\`.`,
-        ]
-      : []),
-    `- Antes de modificar código, inspecciona la estructura actual del repositorio y preséntame un plan breve de los archivos que vas a crear o actualizar.`
+    `## Plan de ejecución y verificación`,
+    `1. Antes de editar archivos, inspecciona la estructura del repositorio de "${project.name}" y preséntame un plan conciso de archivos a crear/modificar.`,
+    `2. Implementa el servicio cliente hacia ID, las rutas del backend, los middlewares \`requireAuth\` / \`requireRole\` y todas las pantallas de UI descritas arriba.`,
+    `3. Verifica al final: login como \`admin\` y \`staff\`, refresco de sesión, bloqueo de rutas admin para \`staff\` (\`403\`), cambio de contraseña, flujo de cambio de correo con código de 6 dígitos, actualización de correo de recuperación y flujo completo de \`/forgot-password\` → \`/reset-password\`.`
   );
 
   return lines.join('\n');
@@ -849,6 +893,34 @@ async function tabActivateProduction(body, project) {
   }));
 
   body.append(form);
+
+  if (canEdit()) {
+    const testTo = h('input', { type: 'email', required: true, placeholder: 'tu-correo@gmail.com' });
+    const testMailForm = h('form', { class: 'card' },
+      h('h3', {}, 'Probar correo saliente'),
+      h('p', { class: 'muted' }, 'Envía un correo de prueba con el remitente oficial y el SMTP configurado arriba (guarda los cambios primero).'),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, testTo), h('button', { class: 'btn', type: 'submit' }, 'Enviar prueba')));
+    testMailForm.addEventListener('submit', guard(testMailForm, async () => {
+      const r = await api(`/projects/${project.id}/test-email`, 'POST', { to: testTo.value });
+      testMailForm.prepend(msg('ok', r.message));
+    }));
+    body.append(testMailForm);
+  }
+
+  if (isOwner()) {
+    body.append(h('div', { class: 'card' },
+      h('h3', {}, 'Eliminar proyecto'),
+      h('p', { class: 'muted' }, 'Esta acción elimina el proyecto, sus claves y todos sus usuarios de forma permanente.'),
+      h('button', {
+        type: 'button',
+        class: 'btn danger',
+        onclick: guard(body, async () => {
+          if (prompt(`Escribe "${project.name}" para eliminar el proyecto y TODOS sus usuarios:`) !== project.name) return;
+          await api(`/projects/${project.id}`, 'DELETE');
+          location.hash = '#/';
+        }),
+      }, 'Eliminar proyecto')));
+  }
 }
 
 async function tabUsers(body, project) {
@@ -859,7 +931,8 @@ async function tabUsers(body, project) {
     const pw = passwordField({ required: true, placeholder: 'Contraseña inicial' });
     const f = {
       username: h('input', { placeholder: 'admin' }),
-      email: h('input', { type: 'email', placeholder: 'opcional@correo.com' }),
+      email: h('input', { type: 'email', placeholder: 'principal@correo.com' }),
+      recoveryEmail: h('input', { type: 'email', placeholder: 'respaldo@correo.com (opcional)' }),
       mustChange: h('input', { type: 'checkbox' }),
       role: h('select', {}, h('option', { value: '' }, '— sin rol —'), full.roles.map((r) => h('option', { value: r.id }, formatProjectRole(r.name)))),
     };
@@ -868,14 +941,20 @@ async function tabUsers(body, project) {
       h('p', { class: 'muted' }, 'Puede ser solo usuario (ej. admin), solo correo, o ambos. Entra con cualquiera de los dos.'),
       h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('label', {}, 'Usuario'), f.username),
-        h('div', { class: 'grow' }, h('label', {}, 'Correo'), f.email),
+        h('div', { class: 'grow' }, h('label', {}, 'Correo principal'), f.email),
+        h('div', { class: 'grow' }, h('label', {}, 'Correo de recuperación'), f.recoveryEmail)),
+      h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('label', {}, 'Contraseña'), pw.wrap),
         h('div', { class: 'grow' }, h('label', {}, 'Rol'), f.role)),
       h('label', { class: 'check-label' }, f.mustChange, 'Obligar a cambiar la contraseña en el primer inicio de sesión'),
       h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn', type: 'submit' }, 'Crear usuario')));
     form.addEventListener('submit', guard(form, async () => {
       await api(`/projects/${project.id}/users`, 'POST', {
-        username: f.username.value, email: f.email.value, password: pw.input.value, roleId: f.role.value || null,
+        username: f.username.value,
+        email: f.email.value,
+        recoveryEmail: f.recoveryEmail.value,
+        password: pw.input.value,
+        roleId: f.role.value || null,
         mustChangePassword: f.mustChange.checked,
       });
       await refresh();
@@ -1180,11 +1259,12 @@ async function showProfile() {
 
   // 1. Datos personales
   const nameInput = h('input', { value: currentAdmin.name || '', placeholder: 'Tu nombre completo' });
+  const emailDisplay = h('input', { value: currentAdmin.email, disabled: true });
   const profileForm = h('form', { class: 'card' },
     h('h3', {}, 'Información de la cuenta'),
     h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('label', {}, 'Nombre'), nameInput),
-      h('div', { class: 'grow' }, h('label', {}, 'Correo electrónico'), h('input', { value: currentAdmin.email, disabled: true })),
+      h('div', { class: 'grow' }, h('label', {}, 'Correo electrónico actual'), emailDisplay),
       h('div', { class: 'grow' }, h('label', {}, 'Rol en el panel'), h('input', { value: ROLE_LABELS[currentAdmin.role] || currentAdmin.role, disabled: true }))),
     h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn', type: 'submit' }, 'Guardar nombre')));
 
@@ -1194,7 +1274,74 @@ async function showProfile() {
     profileForm.prepend(msg('ok', 'Perfil actualizado'));
   }));
 
-  // 2. Cambiar contraseña (con ojo)
+  // 2. Cambiar correo con código de verificación (OTP de 6 dígitos)
+  const emailCard = h('div', { class: 'card' });
+  const newEmailInput = h('input', { type: 'email', required: true, autocomplete: 'email', placeholder: 'nuevo@correo.com' });
+  const emailCurrentPw = passwordField({ required: true, autocomplete: 'current-password', placeholder: 'Tu contraseña actual' });
+  const reqEmailForm = h('form', {},
+    h('h3', {}, 'Cambiar correo electrónico'),
+    h('p', { class: 'muted' }, 'Por seguridad enviaremos un código de verificación de 6 dígitos al nuevo correo antes de aplicar el cambio.'),
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('label', {}, 'Nuevo correo electrónico'), newEmailInput),
+      h('div', { class: 'grow' }, h('label', {}, 'Contraseña actual'), emailCurrentPw.wrap)),
+    h('div', { style: 'margin-top:14px' }, h('button', { class: 'btn', type: 'submit' }, 'Enviar código de verificación')));
+
+  const otpInput = h('input', {
+    required: true,
+    inputmode: 'numeric',
+    autocomplete: 'one-time-code',
+    maxlength: '7',
+    placeholder: 'Ej. 482915',
+    style: 'max-width:220px;letter-spacing:0.2em;font-weight:600',
+  });
+  const pendingLabel = h('p', { class: 'muted', style: 'margin:0 0 10px' });
+  const confirmEmailForm = h('form', { hidden: !currentAdmin.pendingEmail },
+    h('div', { class: 'section-divider' }),
+    h('h3', {}, 'Confirmar código de verificación'),
+    pendingLabel,
+    h('div', { class: 'row' },
+      otpInput,
+      h('button', { class: 'btn', type: 'submit' }, 'Confirmar cambio de correo')));
+
+  const syncPendingLabel = (targetEmail) => {
+    if (!targetEmail) {
+      confirmEmailForm.hidden = true;
+      return;
+    }
+    pendingLabel.replaceChildren(
+      'Ingresa el código de 6 dígitos que enviamos a ',
+      h('strong', {}, targetEmail),
+      ' (válido por 15 minutos, máx. 3 intentos):'
+    );
+    confirmEmailForm.hidden = false;
+  };
+  syncPendingLabel(currentAdmin.pendingEmail);
+
+  reqEmailForm.addEventListener('submit', guard(emailCard, async () => {
+    const res = await api('/request-email-change', 'POST', {
+      newEmail: newEmailInput.value,
+      currentPassword: emailCurrentPw.input.value,
+    });
+    currentAdmin.pendingEmail = res.pendingEmail;
+    emailCurrentPw.input.value = '';
+    syncPendingLabel(res.pendingEmail);
+    otpInput.focus();
+    emailCard.prepend(msg('ok', res.message));
+  }));
+
+  confirmEmailForm.addEventListener('submit', guard(emailCard, async () => {
+    const res = await api('/confirm-email-change', 'POST', { code: otpInput.value });
+    updateTopbar(res.admin);
+    emailDisplay.value = res.admin.email;
+    reqEmailForm.reset();
+    confirmEmailForm.reset();
+    syncPendingLabel(null);
+    emailCard.prepend(msg('ok', res.message));
+  }));
+
+  emailCard.append(reqEmailForm, confirmEmailForm);
+
+  // 3. Cambiar contraseña (con ojo)
   const currentPw = passwordField({ required: true, autocomplete: 'current-password', placeholder: 'Contraseña actual' });
   const nextPw = passwordField({ required: true, autocomplete: 'new-password', minlength: '10', placeholder: 'Mínimo 10 caracteres' });
   const confirmPw = passwordField({ required: true, autocomplete: 'new-password', minlength: '10', placeholder: 'Repite la nueva contraseña' });
@@ -1214,7 +1361,7 @@ async function showProfile() {
     pwForm.prepend(msg('ok', 'Contraseña actualizada correctamente'));
   }));
 
-  root.append(profileForm, pwForm);
+  root.append(profileForm, emailCard, pwForm);
   render(root);
 }
 
