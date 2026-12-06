@@ -23,3 +23,8 @@ export const generateClientCredentials = (slug) => ({
   clientId: `${slug}_${randomToken(4)}`,
   clientSecret: `cs_${randomToken(32)}`,
 });
+
+export const generateLiveClientCredentials = (slug) => ({
+  liveClientId: `${slug}_live_${randomToken(4)}`,
+  liveClientSecret: `cs_live_${randomToken(32)}`,
+});

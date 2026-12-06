@@ -1,5 +1,5 @@
 // Bloqueo temporal de cuenta tras intentos fallidos de contraseña.
-// Por defecto: 5 intentos fallidos → bloqueo de 15 minutos (LOCKOUT_MAX_ATTEMPTS / LOCKOUT_MINUTES).
+// Por defecto: 3 intentos fallidos → bloqueo de 15 minutos (LOCKOUT_MAX_ATTEMPTS / LOCKOUT_MINUTES).
 // Mientras está bloqueada, el login responde igual que con credenciales inválidas
 // (no se revela si la cuenta existe ni si está bloqueada).
 

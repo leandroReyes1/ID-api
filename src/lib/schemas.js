@@ -98,6 +98,25 @@ export const updateProjectSchema = {
   isActive: s.boolean({ optional: true }),
 };
 
+export const activateProductionSchema = {
+  productionOrigins: s.array({
+    max: 20,
+    of: s.string({ min: 1, max: 300, trim: true }),
+  }),
+  loginUrl: httpUrl(),
+  resetUrl: resetUrl(),
+  mailFromName: nullableText(100),
+  mailFromEmail: s.email({ optional: true, nullable: true, emptyAsNull: true }),
+  smtpHost: nullableText(200),
+  smtpPort: s.number({ int: true, min: 1, max: 65535, optional: true, nullable: true, emptyAsNull: true }),
+  smtpUser: nullableText(254),
+  smtpPass: s.string({ min: 1, max: 500, optional: true, nullable: true }),
+};
+
+export const rotateSecretSchema = {
+  env: s.enum(['test', 'production'], { optional: true }),
+};
+
 export const createOriginSchema = { url: s.string({ min: 1, max: 300, trim: true }), environment: environment() };
 export const updateOriginSchema = { isActive: s.boolean({ optional: true }), environment: environment() };
 export const createRoleSchema = { name: s.string({ min: 1, max: 50, trim: true }) };

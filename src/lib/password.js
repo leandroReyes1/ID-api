@@ -11,7 +11,7 @@ export const dummyCompare = (password) => bcrypt.compare(password, DUMMY_HASH);
 // Valida la contraseña según la política configurada en el proyecto.
 // Devuelve un mensaje de error, o null si es válida.
 export const validatePassword = (password, project) => {
-  const min = project?.minPasswordLength ?? 6;
+  const min = project?.minPasswordLength ?? 8;
   if (typeof password !== 'string' || password.length < min) {
     return `La contraseña debe tener al menos ${min} caracteres`;
   }

@@ -2,8 +2,8 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestServer, loginAsAdmin, createProject, createUser, login, verifyToken, uid } from '../helpers.js';
 
-// Por defecto: 5 intentos fallidos → bloqueo de 15 minutos (LOCKOUT_MAX_ATTEMPTS / LOCKOUT_MINUTES)
-const MAX_ATTEMPTS = 5;
+// Por defecto: 3 intentos fallidos → bloqueo de 15 minutos (LOCKOUT_MAX_ATTEMPTS / LOCKOUT_MINUTES)
+const MAX_ATTEMPTS = 3;
 
 describe('bloqueo temporal de cuenta por intentos fallidos', () => {
   let ctx, admin, A, B;

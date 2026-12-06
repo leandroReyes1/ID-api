@@ -63,7 +63,7 @@ describe('API del panel de administración', () => {
     assert.notEqual(row.clientSecretHash, created.body.clientSecret);
   });
 
-  test('crear proyecto sin roles asigna automáticamente los roles estándar admin y staff', async () => {
+  test('crear proyecto sin roles asigna automáticamente los roles estándar admin y staff y la política fija', async () => {
     const created = await adminReq('/api/admin/projects', { method: 'POST', body: { name: 'Proyecto Estándar' } });
     assert.equal(created.status, 201);
     ctx.tracked.projectIds.push(created.body.project.id);
@@ -72,6 +72,9 @@ describe('API del panel de administración', () => {
     assert.equal(detail.status, 200);
     const names = detail.body.project.roles.map((r) => r.name).sort();
     assert.deepEqual(names, ['admin', 'staff']);
+    assert.equal(detail.body.project.sessionHours, 24);
+    assert.equal(detail.body.project.accessTokenMinutes, 15);
+    assert.equal(detail.body.project.minPasswordLength, 8);
   });
 
   test('validación al crear proyecto: nombre obligatorio, origen y números inválidos', async () => {
@@ -210,6 +213,84 @@ describe('API del panel de administración', () => {
     assert.equal(await ctx.prisma.user.findUnique({ where: { id: u.id } }), null);
     assert.equal(await ctx.prisma.session.count({ where: { projectId: P.id } }), 0);
     assert.equal((await login(ctx, P, 'x', 'ClaveSegura123')).body.code, 'INVALID_CLIENT');
+  });
+
+  test('activar producción genera claves live, separa orígenes desarrollo/producción y permite rotar live', async () => {
+    const P = await createProject(ctx, admin, {
+      origins: [{ url: 'http://localhost:3000', environment: 'development' }],
+    });
+    const u = await createUser(ctx, admin, P, { username: `live-${uid()}`, password: 'ClaveSegura123' });
+
+    // Antes de activar: liveEnabled es false y no acepta dominios sin https://
+    const badHttp = await adminReq(`/api/admin/projects/${P.id}/activate-production`, {
+      method: 'POST',
+      body: { productionOrigins: ['http://insecure.example'] },
+    });
+    assert.equal(badHttp.status, 400);
+    assert.equal(badHttp.body.code, 'INVALID_ORIGIN');
+
+    const empty = await adminReq(`/api/admin/projects/${P.id}/activate-production`, {
+      method: 'POST',
+      body: { productionOrigins: [] },
+    });
+    assert.equal(empty.status, 400);
+    assert.equal(empty.body.code, 'PRODUCTION_ORIGIN_REQUIRED');
+
+    // Activación válida de producción
+    const activated = await adminReq(`/api/admin/projects/${P.id}/activate-production`, {
+      method: 'POST',
+      body: {
+        productionOrigins: ['https://mistudio.example'],
+        loginUrl: 'https://mistudio.example/login',
+        resetUrl: 'https://mistudio.example/reset-password',
+        mailFromName: 'MiStudio',
+        mailFromEmail: 'hola@mistudio.example',
+      },
+    });
+    assert.equal(activated.status, 200);
+    assert.equal(activated.body.project.liveEnabled, true);
+    assert.match(activated.body.liveClientId, /_live_/);
+    assert.match(activated.body.liveClientSecret, /^cs_live_[0-9a-f]{64}$/);
+    assert.ok(!JSON.stringify(activated.body.project).includes('liveClientSecretHash'));
+
+    const liveProject = {
+      ...P,
+      headers: {
+        'X-Client-Id': activated.body.liveClientId,
+        'X-Client-Secret': activated.body.liveClientSecret,
+      },
+    };
+
+    // Claves de producción aceptan origen https:// de producción y rechazan localhost
+    assert.equal((await login(ctx, liveProject, u.username, u.password, { Origin: 'https://mistudio.example' })).status, 200);
+    const liveWithLocal = await login(ctx, liveProject, u.username, u.password, { Origin: 'http://localhost:3000' });
+    assert.equal(liveWithLocal.status, 403);
+    assert.equal(liveWithLocal.body.code, 'ORIGIN_NOT_ALLOWED');
+
+    // Claves de pruebas aceptan localhost y rechazan el dominio de producción
+    assert.equal((await login(ctx, P, u.username, u.password, { Origin: 'http://localhost:3000' })).status, 200);
+    const testWithProd = await login(ctx, P, u.username, u.password, { Origin: 'https://mistudio.example' });
+    assert.equal(testWithProd.status, 403);
+    assert.equal(testWithProd.body.code, 'ORIGIN_NOT_ALLOWED');
+
+    // JWKS responde tanto para el clientId de pruebas como para liveClientId
+    assert.equal((await ctx.request(`/api/v1/jwks/${activated.body.liveClientId}`)).status, 200);
+
+    // Rotar clave de producción invalida la anterior y activa la nueva
+    const rotated = await adminReq(`/api/admin/projects/${P.id}/rotate-secret`, {
+      method: 'POST',
+      body: { env: 'production' },
+    });
+    assert.equal(rotated.status, 200);
+    assert.equal(rotated.body.env, 'production');
+    assert.match(rotated.body.clientSecret, /^cs_live_[0-9a-f]{64}$/);
+    assert.equal((await login(ctx, liveProject, u.username, u.password)).status, 401);
+
+    const liveRotated = {
+      ...P,
+      headers: { 'X-Client-Id': rotated.body.clientId, 'X-Client-Secret': rotated.body.clientSecret },
+    };
+    assert.equal((await login(ctx, liveRotated, u.username, u.password, { Origin: 'https://mistudio.example' })).status, 200);
   });
 
   test('proyecto inexistente → 404 con código', async () => {

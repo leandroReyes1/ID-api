@@ -27,6 +27,11 @@ model Project {
   slug                  String    @unique
   clientId              String    @unique
   clientSecretHash      String
+  // Claves de Producción (se generan y activan al terminar el registro con dominio y correo)
+  liveClientId          String?   @unique
+  liveClientSecretHash  String?
+  liveEnabled           Boolean   @default(false)
+  liveActivatedAt       DateTime?
 
   // OBSOLETO: antes se firmaba con HS256 y este secreto. Ya no se usa; queda nullable
   // para no borrar datos. Se limpia al generar las claves RS256 del proyecto.

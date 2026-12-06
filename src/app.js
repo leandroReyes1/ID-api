@@ -60,7 +60,9 @@ export function createApp() {
 
   // ---- JWKS público: permite a los proyectos validar los access tokens SIN llamar a la API ----
   app.get('/api/v1/jwks/:clientId', apiLimiter, async (req, res) => {
-    const found = await prisma.project.findUnique({ where: { clientId: req.params.clientId } });
+    const found = await prisma.project.findFirst({
+      where: { OR: [{ clientId: req.params.clientId }, { liveClientId: req.params.clientId }] },
+    });
     if (!found || !found.isActive) throw notFound('Proyecto no encontrado', 'PROJECT_NOT_FOUND');
     const project = await ensureProjectKeys(found);
     res.set('Cache-Control', 'public, max-age=300');

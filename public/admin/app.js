@@ -5,6 +5,8 @@ const app = document.getElementById('app');
 const topbar = document.getElementById('topbar');
 let authApiUrl = location.origin;
 let currentAdmin = null;
+// Cache temporal en memoria de Client Secrets recién generados/rotados para mostrarlos al instante
+const freshSecrets = new Map();
 
 const ROLE_LABELS = {
   owner: 'Propietario',
@@ -21,6 +23,15 @@ const formatProjectRole = (name) => {
   const info = PROJECT_ROLE_INFO[name];
   return info ? `${name} — ${info.label}` : name;
 };
+
+const securityPolicyBox = (title = 'Regla de seguridad estándar (automática)') =>
+  h('div', { class: 'default-roles-box' },
+    h('div', { class: 'default-roles-title' }, title),
+    h('div', { class: 'role-pill-row' },
+      h('div', { class: 'role-pill' }, h('code', {}, '24 h'), h('span', {}, 'Sesión')),
+      h('div', { class: 'role-pill' }, h('code', {}, '15 min'), h('span', {}, 'Access token')),
+      h('div', { class: 'role-pill' }, h('code', {}, '3 intentos'), h('span', {}, 'Bloqueo 15 min')),
+      h('div', { class: 'role-pill' }, h('code', {}, 'Mín. 8 chars'), h('span', {}, 'Contraseña'))));
 
 const isOwner = () => currentAdmin?.role === 'owner';
 const canEdit = () => currentAdmin?.role === 'owner' || currentAdmin?.role === 'editor';
@@ -116,6 +127,20 @@ const api = async (path, method = 'GET', body) => {
   }
   if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
   return data;
+};
+
+const copyButton = (text, label = 'Copiar') => {
+  const btn = h('button', { type: 'button', class: 'btn small ghost' }, label);
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = 'Copiado ✓';
+      setTimeout(() => { btn.textContent = label; }, 1800);
+    } catch {
+      btn.textContent = 'Copia manualmente';
+    }
+  });
+  return btn;
 };
 
 const msg = (type, text) => h('div', { class: `alert ${type}` }, text);
@@ -251,10 +276,12 @@ async function showProjects() {
             h('tr', {},
               h('td', {}, p.customerName || '—'),
               h('td', {}, h('strong', {}, p.name)),
-              h('td', {}, h('code', {}, p.clientId)),
+              h('td', {}, h('code', {}, p.liveEnabled && p.liveClientId ? p.liveClientId : p.clientId)),
               h('td', {}, String(p._count.users)),
-              h('td', {}, h('span', { class: `badge ${p.isActive ? 'ok' : 'off'}` }, p.isActive ? 'Activo' : 'Desactivado')),
-              h('td', {}, h('a', { href: `#/p/${p.id}`, class: 'btn small ghost' }, 'Abrir')))))
+              h('td', {},
+                h('span', { class: `badge ${p.liveEnabled ? 'ok' : 'warn'}` }, p.liveEnabled ? 'Producción' : 'Pruebas'),
+                !p.isActive ? h('span', { class: 'badge off', style: 'margin-left:6px' }, 'Desactivado') : null),
+              h('td', {}, h('a', { href: `#/p/${p.id}/integration`, class: 'btn small ghost' }, 'Abrir')))))
     );
   };
   search.addEventListener('input', drawRows);
@@ -285,102 +312,353 @@ async function showProjects() {
   render(root);
 }
 
-// ---------- Nuevo proyecto ----------
+// ---------- Nuevo proyecto (Modo Pruebas) ----------
 function showNewProject() {
   if (!canEdit()) { location.hash = '#/'; return; }
   const f = {
     name: h('input', { required: true, placeholder: 'Ej. MiStudio' }),
     customer: h('input', { placeholder: 'Ej. Nagual Tech Studio (opcional)' }),
-    origins: h('input', { placeholder: 'Ej. https://mistudio.com, http://localhost:3000 (opcional)' }),
-    provisioning: h('input', { type: 'checkbox' }),
+    localOrigins: h('input', { placeholder: 'Ej. http://localhost:3000, http://localhost:5173 (opcional)' }),
+    provisioning: h('input', { type: 'checkbox', checked: true }),
   };
   const list = (v) => v.value.split(',').map((s) => s.trim()).filter(Boolean);
-  const inferEnv = (url) => (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url) ? 'development' : 'production');
 
   const form = h('form', { class: 'card' },
     h('div', { class: 'row between', style: 'margin-bottom:8px' },
       h('div', {},
         h('h1', { style: 'margin:0' }, 'Nuevo proyecto'),
-        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Completa lo esencial para generar tus claves Client ID y Client Secret.')),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Inicia en Modo Pruebas al instante. El dominio de producción y el correo los configuras cuando termines el registro.')),
       h('a', { href: '#/', class: 'btn small ghost' }, '← Volver')),
     h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('label', {}, 'Nombre del proyecto'), f.name),
       h('div', { class: 'grow' }, h('label', {}, 'Cliente (opcional)'), f.customer)),
-    h('label', {}, 'Dominios permitidos (opcional)'),
-    f.origins,
-    h('p', { class: 'subtle', style: 'margin:6px 0 0' }, 'Autoriza quién puede conectarse desde el navegador (localhost se detecta como desarrollo y https:// como producción).'),
+    h('label', {}, 'Origen de pruebas (localhost, opcional)'),
+    f.localOrigins,
+    h('p', { class: 'subtle', style: 'margin:6px 0 0' }, 'Se guarda automáticamente en el entorno de Pruebas para que puedas conectar tu app local de inmediato.'),
     h('div', { class: 'default-roles-box' },
       h('div', { class: 'default-roles-title' }, 'Roles incluidos automáticamente'),
       h('div', { class: 'role-pill-row' },
         h('div', { class: 'role-pill' }, h('code', {}, 'admin'), h('span', {}, 'Administrador — control total')),
         h('div', { class: 'role-pill' }, h('code', {}, 'staff'), h('span', {}, 'Personal operativo — panel limitado')))),
-    h('label', { class: 'check-label', style: 'margin-top:16px' }, f.provisioning, 'Permitir creación y suspensión de usuarios por API (ej. altas tras pago o creación de personal staff desde el panel del proyecto)'),
-    h('p', { class: 'subtle', style: 'margin:14px 0 0' }, 'Las opciones avanzadas (correo SMTP propio, URLs de correos y política de contraseñas) quedan disponibles en la pestaña Configuración del proyecto.'),
-    h('div', { style: 'margin-top:20px' }, h('button', { class: 'btn', type: 'submit' }, 'Crear proyecto y generar claves')));
+    securityPolicyBox('Regla de seguridad fija para ambos roles'),
+    h('label', { class: 'check-label', style: 'margin-top:16px' }, f.provisioning, 'Permitir creación y suspensión de usuarios por API (ej. altas tras pago o creación de personal staff)'),
+    h('div', { style: 'margin-top:20px' }, h('button', { class: 'btn', type: 'submit' }, 'Crear proyecto y obtener claves de prueba')));
 
   form.addEventListener('submit', guard(form, async () => {
-    const origins = list(f.origins).map((url) => ({ url, environment: inferEnv(url) }));
+    const origins = list(f.localOrigins).map((url) => ({ url, environment: 'development' }));
     const data = await api('/projects', 'POST', {
       name: f.name.value,
       customerName: f.customer.value,
       origins,
       allowApiProvisioning: f.provisioning.checked,
     });
-    showCredentials(data.project.id, data.clientId, data.clientSecret, 'Proyecto creado');
+    freshSecrets.set(data.project.id, { test: data.clientSecret });
+    location.hash = `#/p/${data.project.id}/integration?env=test`;
   }));
   render(form);
 }
 
-function envBlock(clientId, clientSecret) {
-  return `AUTH_API_URL=${authApiUrl}\nAUTH_CLIENT_ID=${clientId}\nAUTH_CLIENT_SECRET=${clientSecret}`;
+function envBlock(clientId, clientSecret, envLabel) {
+  return [
+    `# ID · Access & Identity (${envLabel})`,
+    `AUTH_API_URL=${authApiUrl}`,
+    `AUTH_CLIENT_ID=${clientId}`,
+    `AUTH_CLIENT_SECRET=${clientSecret || '<TU_CLIENT_SECRET>'}`,
+  ].join('\n');
 }
 
-function showCredentials(projectId, clientId, clientSecret, title) {
-  const block = envBlock(clientId, clientSecret);
-  const copyBtn = h('button', { type: 'button', class: 'btn ghost' }, 'Copiar .env');
-  copyBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(block);
-      copyBtn.textContent = 'Copiado ✓';
-      setTimeout(() => { copyBtn.textContent = 'Copiar .env'; }, 2000);
-    } catch {
-      copyBtn.textContent = 'Selecciona y copia manualmente';
-    }
-  });
-  render(h('div', { class: 'card' },
-    h('h1', {}, title),
-    msg('ok', 'Guarda el Client Secret ahora: no se volverá a mostrar. Si lo pierdes, tendrás que rotarlo.'),
-    h('p', { class: 'muted' }, 'Pega estas 3 variables en el archivo .env del backend de tu proyecto:'),
-    h('pre', {}, block),
-    h('div', { class: 'row', style: 'margin-top:14px' },
-      copyBtn,
-      h('a', { href: `#/p/${projectId}`, class: 'btn' }, 'Ir al proyecto'))));
+function loginSnippet(clientId, clientSecret) {
+  return `// Ejemplo en tu backend (Node.js / Express) → Login contra ID
+const res = await fetch('${authApiUrl}/api/v1/auth/login', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-Client-Id': '${clientId}',
+    'X-Client-Secret': '${clientSecret || '<TU_CLIENT_SECRET>'}',
+  },
+  body: JSON.stringify({
+    identifier: email, // correo o usuario
+    password,
+  }),
+});
+
+const data = await res.json();
+// Respuesta 200 OK:
+// {
+//   token: "eyJ...",           // Access token JWT (15 min)
+//   refreshToken: "uuid.hex",  // Refresh token (24 horas)
+//   expiresIn: 900,
+//   user: { id, username, email, role } // role: "admin" | "staff"
+// }`;
+}
+
+function provisionSnippet(clientId, clientSecret) {
+  return `// Crear cuenta (admin o staff) desde el backend de tu proyecto
+const res = await fetch('${authApiUrl}/api/v1/users/provision', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'X-Client-Id': '${clientId}',
+    'X-Client-Secret': '${clientSecret || '<TU_CLIENT_SECRET>'}',
+    'Idempotency-Key': 'alta-' + Date.now(),
+  },
+  body: JSON.stringify({
+    email: 'recepcion@miempresa.com',
+    name: 'Ana Recepción',
+    role: 'staff',           // 'admin' o 'staff'
+    sendWelcomeEmail: true,  // envía clave temporal por correo
+  }),
+});`;
 }
 
 // ---------- Detalle de proyecto ----------
-async function showProject(id, tab = 'users') {
+async function showProject(id, tab = 'integration', query = new URLSearchParams()) {
   const { project } = await api(`/projects/${id}`);
   const root = h('div', {});
   const tabs = h('div', { class: 'tabs' },
-    [['users', 'Usuarios'], ['sessions', 'Sesiones'], ['origins', 'Orígenes'], ['roles', 'Roles'], ['settings', 'Ajustes'], ['audit', 'Auditoría']]
-      .map(([key, label]) => h('a', { href: `#/p/${id}/${key}`, class: `tab ${tab === key ? 'active' : ''}` }, label)));
+    [
+      ['integration', 'Claves e integración'],
+      ['users', 'Usuarios'],
+      ['origins', 'Dominios'],
+      ['roles', 'Roles'],
+      ['sessions', 'Sesiones'],
+      ['settings', 'Ajustes'],
+      ['audit', 'Auditoría'],
+    ].map(([key, label]) => h('a', { href: `#/p/${id}/${key}`, class: `tab ${tab === key ? 'active' : ''}` }, label)));
+
+  const headerRight = h('div', { class: 'row' },
+    h('span', { class: `badge ${project.liveEnabled ? 'ok' : 'warn'}` }, project.liveEnabled ? 'Producción activa' : 'Modo Pruebas'),
+    !project.isActive ? h('span', { class: 'badge off' }, 'Desactivado') : null,
+    !project.liveEnabled && canEdit() && tab !== 'activate'
+      ? h('a', { href: `#/p/${id}/activate`, class: 'btn small' }, 'Terminar registro')
+      : null);
 
   root.append(
     h('div', { class: 'row between', style: 'margin-bottom:10px' },
       h('div', { class: 'row' },
         h('a', { href: '#/', class: 'btn small ghost' }, '← Proyectos'),
         h('h1', { style: 'margin:0' }, project.name)),
-      h('span', { class: `badge ${project.isActive ? 'ok' : 'off'}` }, project.isActive ? 'Activo' : 'Desactivado')),
-    h('p', { class: 'muted', style: 'margin:0 0 16px' },
+      headerRight),
+    h('p', { class: 'muted', style: 'margin:0 0 14px' },
       project.customerName ? `Cliente: ${project.customerName} · ` : '',
-      'Client ID: ', h('code', {}, project.clientId)),
+      project.liveEnabled ? 'Claves de Pruebas y Producción activas' : 'En implementación (Modo Pruebas)'),
+    !project.liveEnabled && canEdit() && tab !== 'activate'
+      ? h('div', { class: 'setup-banner' },
+          h('p', { class: 'setup-banner-text' },
+            h('strong', {}, 'Registro de producción pendiente: '),
+            'Ya puedes integrar tu login con las claves de prueba. Cuando tengas tu dominio https:// y correo listos, termina el registro para activar las claves de producción.'),
+          h('a', { href: `#/p/${id}/activate`, class: 'btn small' }, 'Terminar registro →'))
+      : null,
     tabs);
 
   const body = h('div', {});
   root.append(body);
   render(root);
-  const views = { users: tabUsers, sessions: tabSessions, origins: tabOrigins, roles: tabRoles, settings: tabSettings, audit: tabAudit };
-  await (views[tab] || tabUsers)(body, project);
+  const views = {
+    integration: tabIntegration,
+    activate: tabActivateProduction,
+    users: tabUsers,
+    sessions: tabSessions,
+    origins: tabOrigins,
+    roles: tabRoles,
+    settings: tabSettings,
+    audit: tabAudit,
+  };
+  await (views[tab] || tabIntegration)(body, project, query);
+}
+
+// ---------- Pestaña: Claves e integración (Submenú Pruebas / Producción) ----------
+async function tabIntegration(body, project, query = new URLSearchParams()) {
+  const activeEnv =
+    query.get('env') === 'test'
+      ? 'test'
+      : query.get('env') === 'production'
+        ? 'production'
+        : project.liveEnabled
+          ? 'production'
+          : 'test';
+
+  const switcher = h('div', { class: 'env-switcher' },
+    h('a', { href: `#/p/${project.id}/integration?env=test`, class: `env-tab test ${activeEnv === 'test' ? 'active' : ''}` },
+      'Pruebas',
+      h('span', { class: 'badge warn' }, 'Activo')),
+    h('a', { href: `#/p/${project.id}/integration?env=production`, class: `env-tab ${activeEnv === 'production' ? 'active' : ''}` },
+      'Producción',
+      h('span', { class: `badge ${project.liveEnabled ? 'ok' : ''}` }, project.liveEnabled ? 'Activo' : 'Pendiente')));
+  body.append(switcher);
+
+  if (activeEnv === 'production' && !project.liveEnabled) {
+    body.append(h('div', { class: 'card' },
+      h('h2', {}, 'Claves de Producción aún no activadas'),
+      h('p', { class: 'muted' }, 'Para generar y activar tus claves de producción (Live), completa el registro con tu dominio real https://, URLs de acceso y correo saliente del proyecto.'),
+      canEdit()
+        ? h('div', { style: 'margin-top:16px' },
+            h('a', { href: `#/p/${project.id}/activate`, class: 'btn' }, 'Terminar registro y activar producción →'))
+        : msg('info', 'Solicita a un propietario o editor que complete el registro de producción.')));
+    return;
+  }
+
+  const isProd = activeEnv === 'production';
+  const envLabel = isProd ? 'Producción' : 'Pruebas';
+  const activeClientId = isProd ? project.liveClientId : project.clientId;
+  const cached = freshSecrets.get(project.id) || {};
+  const activeSecret = isProd ? cached.production : cached.test;
+  const envText = envBlock(activeClientId, activeSecret, envLabel);
+
+  const credCard = h('div', { class: 'card' },
+    h('div', { class: 'row between', style: 'margin-bottom:10px' },
+      h('div', {},
+        h('h2', { style: 'margin:0' }, `Credenciales de ${envLabel}`),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' },
+          isProd
+            ? 'Usar únicamente en tu servidor y dominio real https://.'
+            : 'Úsalas para implementar y probar el login en tu entorno local (localhost).')),
+      h('span', { class: `badge ${isProd ? 'ok' : 'warn'}` }, isProd ? 'LIVE · Producción' : 'SANDBOX · Pruebas')),
+    activeSecret
+      ? msg('ok', 'Guarda este Client Secret ahora: por seguridad solo se muestra una vez al crear o rotar.')
+      : msg('info', 'El Client Secret está cifrado/hasheado en la base de datos. Si lo necesitas de nuevo, puedes rotarlo abajo.'),
+    h('div', { class: 'code-head' },
+      h('strong', {}, 'Variables de entorno (.env)'),
+      h('div', { class: 'row' },
+        copyButton(activeClientId, 'Copiar Client ID'),
+        copyButton(envText, 'Copiar .env'),
+        isOwner()
+          ? h('button', {
+              type: 'button',
+              class: 'btn small ghost',
+              onclick: guard(body, async () => {
+                if (!confirm(`¿Rotar la clave secreta de ${envLabel}? Deberás actualizar el .env de tu proyecto.`)) return;
+                const d = await api(`/projects/${project.id}/rotate-secret`, 'POST', { env: isProd ? 'production' : 'test' });
+                const prev = freshSecrets.get(project.id) || {};
+                freshSecrets.set(project.id, { ...prev, [isProd ? 'production' : 'test']: d.clientSecret });
+                await showProject(project.id, 'integration', new URLSearchParams(`env=${activeEnv}`));
+              }),
+            }, `Rotar clave de ${envLabel}`)
+          : null)),
+    h('pre', {}, envText));
+
+  const endpoints = [
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/login`, 'Iniciar sesión (admin o staff)'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/refresh`, 'Renovar access token (15 min)'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/verify`, 'Verificar access token'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/logout`, 'Cerrar sesión'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/forgot-password`, 'Enviar enlace de recuperación'],
+    ['POST', 'post', `${authApiUrl}/api/v1/users/provision`, 'Crear usuario / staff desde tu backend'],
+    ['PATCH', 'patch', `${authApiUrl}/api/v1/users/:userId/status`, 'Activar o suspender usuario por API'],
+    ['GET', 'get', `${authApiUrl}/api/v1/jwks/${activeClientId}`, 'Clave pública RS256 (JWKS)'],
+  ];
+
+  const endpointsCard = h('div', { class: 'card' },
+    h('h3', {}, `Endpoints de API (${envLabel})`),
+    h('p', { class: 'muted' }, 'Envía siempre las cabeceras X-Client-Id y X-Client-Secret desde tu backend.'),
+    h('div', { class: 'table-wrap' },
+      h('table', {},
+        h('thead', {}, h('tr', {}, ['Método', 'Endpoint', 'Uso', ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, endpoints.map(([method, cls, url, desc]) =>
+          h('tr', {},
+            h('td', {}, h('span', { class: `method-badge ${cls}` }, method)),
+            h('td', {}, h('code', {}, url)),
+            h('td', { class: 'muted' }, desc),
+            h('td', {}, copyButton(url, 'Copiar'))))))));
+
+  const loginCode = loginSnippet(activeClientId, activeSecret);
+  const provCode = provisionSnippet(activeClientId, activeSecret);
+  const structureCard = h('div', { class: 'card' },
+    h('h3', {}, 'Estructura lista para tu Login e Integración'),
+    h('div', { class: 'code-head' },
+      h('span', { class: 'muted' }, '1. Petición de Login y respuesta esperada'),
+      copyButton(loginCode, 'Copiar login')),
+    h('pre', {}, loginCode),
+    h('div', { class: 'code-head' },
+      h('span', { class: 'muted' }, '2. Crear cuentas (admin / staff) desde el panel de tu proyecto'),
+      copyButton(provCode, 'Copiar provisión')),
+    h('pre', {}, provCode));
+
+  body.append(credCard, endpointsCard, structureCard);
+}
+
+// ---------- Pantalla: Terminar registro (Activar Producción) ----------
+async function tabActivateProduction(body, project) {
+  if (!canEdit()) {
+    body.append(msg('info', 'Tu rol es "Solo ver". Solicita a un propietario o editor completar el registro de producción.'));
+    return;
+  }
+
+  const prodExisting = (project.origins || []).filter((o) => o.environment === 'production').map((o) => o.url).join(', ');
+  const smtpPass = passwordField({
+    autocomplete: 'new-password',
+    placeholder: project.hasSmtpPassword ? 'Ya configurada (déjala vacía para mantenerla)' : 'Contraseña del correo SMTP (se guarda cifrada)',
+  });
+
+  const f = {
+    prodOrigins: h('input', { required: true, value: prodExisting, placeholder: 'https://miproyecto.com (separa varios con coma)' }),
+    loginUrl: h('input', { value: project.loginUrl || '', placeholder: 'https://miproyecto.com/login' }),
+    resetUrl: h('input', { value: project.resetUrl || '', placeholder: 'https://miproyecto.com/reset-password' }),
+    mailFromName: h('input', { value: project.mailFromName || project.name || '', placeholder: 'Ej. MiStudio' }),
+    mailFromEmail: h('input', { type: 'email', value: project.mailFromEmail || '', placeholder: 'contacto@miproyecto.com' }),
+    smtpHost: h('input', { value: project.smtpHost || '', placeholder: 'smtp.hostinger.com (vacío = SMTP global de ID)' }),
+    smtpPort: h('input', { type: 'number', value: project.smtpPort || '', placeholder: '465 o 587' }),
+    smtpUser: h('input', { value: project.smtpUser || '', placeholder: 'contacto@miproyecto.com' }),
+  };
+
+  // Autocompleta loginUrl y resetUrl a partir del primer dominio https:// si aún están vacíos
+  f.prodOrigins.addEventListener('blur', () => {
+    const first = f.prodOrigins.value.split(',').map((s) => s.trim()).find((u) => /^https:\/\//i.test(u));
+    if (!first) return;
+    const base = first.replace(/\/+$/, '');
+    if (!f.loginUrl.value.trim()) f.loginUrl.value = `${base}/login`;
+    if (!f.resetUrl.value.trim()) f.resetUrl.value = `${base}/reset-password`;
+  });
+
+  const form = h('form', { class: 'card' },
+    h('div', { class: 'row between', style: 'margin-bottom:8px' },
+      h('div', {},
+        h('h2', { style: 'margin:0' }, 'Terminar registro — Activar Producción'),
+        h('p', { class: 'muted', style: 'margin:4px 0 0' }, 'Configura tus dominios reales y el correo saliente para generar y activar tus claves de Producción (Live).')),
+      h('a', { href: `#/p/${project.id}/integration`, class: 'btn small ghost' }, '← Volver a claves')),
+    h('label', {}, 'Dominio(s) de producción (https:// obligatorio)'),
+    f.prodOrigins,
+    h('p', { class: 'subtle', style: 'margin:6px 0 0' }, 'Las claves de producción solo aceptarán peticiones provenientes de estos dominios https://.'),
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('label', {}, 'URL de inicio de sesión (botón en correos)'), f.loginUrl),
+      h('div', { class: 'grow' }, h('label', {}, 'URL de restablecer contraseña'), f.resetUrl)),
+    h('div', { class: 'section-divider' }),
+    h('h3', {}, 'Correo oficial y SMTP del proyecto'),
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Si dejas el SMTP vacío, el proyecto enviará correos con el SMTP global configurado en ID.'),
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('label', {}, 'Nombre del remitente'), f.mailFromName),
+      h('div', { class: 'grow' }, h('label', {}, 'Correo oficial remitente'), f.mailFromEmail)),
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('label', {}, 'SMTP Host propio'), f.smtpHost),
+      h('div', { class: 'grow' }, h('label', {}, 'Puerto SMTP'), f.smtpPort)),
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('label', {}, 'Usuario SMTP'), f.smtpUser),
+      h('div', { class: 'grow' }, h('label', {}, 'Contraseña del correo (SMTP)'), smtpPass.wrap)),
+    h('div', { class: 'row', style: 'margin-top:20px' },
+      h('button', { class: 'btn', type: 'submit' }, 'Guardar y activar claves de producción'),
+      h('a', { href: `#/p/${project.id}/integration`, class: 'btn ghost' }, 'Cancelar')));
+
+  form.addEventListener('submit', guard(form, async () => {
+    const productionOrigins = f.prodOrigins.value.split(',').map((s) => s.trim()).filter(Boolean);
+    const res = await api(`/projects/${project.id}/activate-production`, 'POST', {
+      productionOrigins,
+      loginUrl: f.loginUrl.value,
+      resetUrl: f.resetUrl.value,
+      mailFromName: f.mailFromName.value,
+      mailFromEmail: f.mailFromEmail.value,
+      smtpHost: f.smtpHost.value,
+      smtpPort: f.smtpPort.value,
+      smtpUser: f.smtpUser.value,
+      ...(smtpPass.input.value ? { smtpPass: smtpPass.input.value } : {}),
+    });
+    if (res.liveClientSecret) {
+      const prev = freshSecrets.get(project.id) || {};
+      freshSecrets.set(project.id, { ...prev, production: res.liveClientSecret });
+    }
+    location.hash = `#/p/${project.id}/integration?env=production`;
+  }));
+
+  body.append(form);
 }
 
 async function tabUsers(body, project) {
@@ -486,33 +764,59 @@ async function tabOrigins(body, project) {
   const { project: full } = await api(`/projects/${project.id}`);
   const refresh = () => showProject(project.id, 'origins');
 
-  if (canEdit()) {
-    const url = h('input', { required: true, placeholder: 'https://miproyecto.com o http://localhost:3000' });
-    const env = h('select', {}, h('option', { value: 'development' }, 'Desarrollo'), h('option', { value: 'production' }, 'Producción'));
-    const form = h('form', { class: 'card' },
-      h('h3', {}, 'Agregar origen'),
-      h('div', { class: 'row' }, h('div', { class: 'grow' }, url), env, h('button', { class: 'btn', type: 'submit' }, 'Agregar')));
-    form.addEventListener('submit', guard(form, async () => {
-      await api(`/projects/${project.id}/origins`, 'POST', { url: url.value, environment: env.value });
-      await refresh();
-    }));
-    body.append(form);
-  }
+  const buildOriginCard = (env, title, badgeText, badgeCls, placeholder, helper) => {
+    const items = full.origins.filter((o) => o.environment === env);
+    const card = h('div', { class: 'card' },
+      h('div', { class: 'row between', style: 'margin-bottom:8px' },
+        h('h3', { style: 'margin:0' }, title),
+        h('span', { class: `badge ${badgeCls}` }, badgeText)),
+      h('p', { class: 'muted', style: 'margin-top:0' }, helper));
 
-  body.append(h('div', { class: 'card' },
-    h('p', { class: 'muted' }, 'Si una petición trae cabecera Origin, debe estar en esta lista y activa. Al pasar a producción puedes desactivar los de desarrollo.'),
-    full.origins.length === 0
-      ? h('p', { class: 'muted' }, 'Sin orígenes registrados.')
-      : h('div', { class: 'table-wrap' },
-          h('table', {}, h('tbody', {}, full.origins.map((o) => h('tr', {},
-            h('td', {}, h('code', {}, o.url)),
-            h('td', {}, h('span', { class: 'badge' }, o.environment === 'development' ? 'Desarrollo' : 'Producción')),
-            h('td', {}, h('span', { class: `badge ${o.isActive ? 'ok' : 'off'}` }, o.isActive ? 'Activo' : 'Inactivo')),
-            canEdit()
-              ? h('td', { class: 'row' },
-                  h('button', { class: 'btn small ghost', onclick: guard(body, async () => { await api(`/projects/${project.id}/origins/${o.id}`, 'PATCH', { isActive: !o.isActive }); await refresh(); }) }, o.isActive ? 'Desactivar' : 'Activar'),
-                  h('button', { class: 'btn small danger', onclick: guard(body, async () => { await api(`/projects/${project.id}/origins/${o.id}`, 'DELETE'); await refresh(); }) }, 'Eliminar'))
-              : h('td', {}))))))));
+    if (canEdit()) {
+      const url = h('input', { required: true, placeholder });
+      const addForm = h('form', { class: 'row', style: 'margin-bottom:14px' },
+        h('div', { class: 'grow' }, url),
+        h('button', { class: 'btn small', type: 'submit' }, '+ Agregar'));
+      addForm.addEventListener('submit', guard(card, async () => {
+        await api(`/projects/${project.id}/origins`, 'POST', { url: url.value, environment: env });
+        await refresh();
+      }));
+      card.append(addForm);
+    }
+
+    card.append(
+      items.length === 0
+        ? h('p', { class: 'subtle' }, 'Sin dominios registrados en este entorno.')
+        : h('div', { class: 'table-wrap' },
+            h('table', {},
+              h('tbody', {}, items.map((o) => h('tr', {},
+                h('td', {}, h('code', {}, o.url)),
+                h('td', {}, h('span', { class: `badge ${o.isActive ? 'ok' : 'off'}` }, o.isActive ? 'Activo' : 'Inactivo')),
+                canEdit()
+                  ? h('td', { class: 'row' },
+                      h('button', { class: 'btn small ghost', onclick: guard(card, async () => { await api(`/projects/${project.id}/origins/${o.id}`, 'PATCH', { isActive: !o.isActive }); await refresh(); }) }, o.isActive ? 'Desactivar' : 'Activar'),
+                      h('button', { class: 'btn small danger', onclick: guard(card, async () => { await api(`/projects/${project.id}/origins/${o.id}`, 'DELETE'); await refresh(); }) }, 'Eliminar'))
+                  : h('td', {})))))));
+    return card;
+  };
+
+  body.append(h('div', { class: 'split-grid' },
+    buildOriginCard(
+      'development',
+      'Dominios de Pruebas',
+      'Pruebas',
+      'warn',
+      'http://localhost:3000',
+      'Autorizados para tus claves de Pruebas mientras desarrollas en local.'
+    ),
+    buildOriginCard(
+      'production',
+      'Dominios de Producción',
+      'Producción',
+      'ok',
+      'https://miproyecto.com',
+      'Autorizados exclusivamente para tus claves de Producción (https://).'
+    )));
 }
 
 async function tabRoles(body, project) {
@@ -532,7 +836,8 @@ async function tabRoles(body, project) {
                 h('td', {}, h('code', {}, r.name)),
                 h('td', {}, h('strong', {}, info?.label || r.name)),
                 h('td', { class: 'muted' }, info?.desc || 'Rol personalizado del proyecto'));
-            }))))));
+            })))),
+    securityPolicyBox('Regla de seguridad aplicada a los roles')));
 }
 
 async function tabSettings(body, project) {
@@ -552,10 +857,6 @@ async function tabSettings(body, project) {
     smtpHost: h('input', { value: project.smtpHost || '', placeholder: 'smtp.hostinger.com (vacío = SMTP global)', disabled: readonly }),
     smtpPort: h('input', { type: 'number', value: project.smtpPort || '', placeholder: '465 o 587', disabled: readonly }),
     smtpUser: h('input', { value: project.smtpUser || '', placeholder: 'contacto@miproyecto.com', disabled: readonly }),
-    hours: h('input', { type: 'number', value: project.sessionHours, min: '1', disabled: readonly }),
-    access: h('input', { type: 'number', value: project.accessTokenMinutes, min: '1', disabled: readonly }),
-    minPw: h('input', { type: 'number', value: project.minPasswordLength, min: '1', disabled: readonly }),
-    strong: h('input', { type: 'checkbox', checked: project.requireStrongPassword, disabled: readonly }),
     provisioning: h('input', { type: 'checkbox', checked: project.allowApiProvisioning, disabled: readonly }),
     active: h('input', { type: 'checkbox', checked: project.isActive, disabled: readonly }),
   };
@@ -580,12 +881,8 @@ async function tabSettings(body, project) {
       h('div', { class: 'grow' }, h('label', {}, 'Usuario SMTP'), f.smtpUser),
       h('div', { class: 'grow' }, h('label', {}, 'Contraseña SMTP (cifrada en BD)'), smtpPass.wrap)),
     h('div', { class: 'section-divider' }),
-    h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('label', {}, 'Duración de la sesión (horas)'), f.hours),
-      h('div', { class: 'grow' }, h('label', {}, 'Vida del access token (minutos)'), f.access),
-      h('div', { class: 'grow' }, h('label', {}, 'Largo mínimo de contraseña'), f.minPw)),
-    h('label', { class: 'check-label' }, f.strong, 'Exigir letras y números'),
-    h('label', { class: 'check-label' }, f.provisioning, 'Permitir creación y suspensión de usuarios por API (ej. tras pago)'),
+    securityPolicyBox('Regla de seguridad estándar de ID'),
+    h('label', { class: 'check-label', style: 'margin-top:16px' }, f.provisioning, 'Permitir creación y suspensión de usuarios por API (ej. altas tras pago o creación de personal staff)'),
     h('label', { class: 'check-label' }, f.active, 'Proyecto activo'),
     h('p', { class: 'muted', style: 'margin-top:14px' }, 'Clave pública (JWKS): ', h('code', {}, project.jwksUrl || '')),
     !readonly ? h('div', { style: 'margin-top:16px' }, h('button', { class: 'btn', type: 'submit' }, 'Guardar cambios')) : null);
@@ -597,8 +894,7 @@ async function tabSettings(body, project) {
         mailFromName: f.mailFromName.value, mailFromEmail: f.mailFromEmail.value,
         smtpHost: f.smtpHost.value, smtpPort: f.smtpPort.value, smtpUser: f.smtpUser.value,
         ...(smtpPass.input.value ? { smtpPass: smtpPass.input.value } : {}),
-        sessionHours: f.hours.value, accessTokenMinutes: f.access.value, minPasswordLength: f.minPw.value,
-        requireStrongPassword: f.strong.checked, allowApiProvisioning: f.provisioning.checked, isActive: f.active.checked,
+        allowApiProvisioning: f.provisioning.checked, isActive: f.active.checked,
       });
       smtpPass.input.value = '';
       form.prepend(msg('ok', 'Cambios guardados correctamente'));
@@ -624,10 +920,21 @@ async function tabSettings(body, project) {
       h('p', { class: 'muted' }, 'Rotar credenciales genera un nuevo Client Secret y NUEVAS CLAVES RS256, e invalida TODAS las sesiones del proyecto.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn ghost', onclick: guard(body, async () => {
-          if (!confirm('¿Rotar credenciales? Deberás actualizar el .env del proyecto.')) return;
-          const d = await api(`/projects/${project.id}/rotate-secret`, 'POST');
-          showCredentials(project.id, d.clientId, d.clientSecret, 'Credenciales rotadas');
-        }) }, 'Rotar credenciales'),
+          if (!confirm('¿Rotar clave secreta de Pruebas? Deberás actualizar tu .env local.')) return;
+          const d = await api(`/projects/${project.id}/rotate-secret`, 'POST', { env: 'test' });
+          const prev = freshSecrets.get(project.id) || {};
+          freshSecrets.set(project.id, { ...prev, test: d.clientSecret });
+          location.hash = `#/p/${project.id}/integration?env=test`;
+        }) }, 'Rotar clave de Pruebas'),
+        project.liveEnabled
+          ? h('button', { class: 'btn ghost', onclick: guard(body, async () => {
+              if (!confirm('¿Rotar clave secreta de Producción? Deberás actualizar el .env en producción.')) return;
+              const d = await api(`/projects/${project.id}/rotate-secret`, 'POST', { env: 'production' });
+              const prev = freshSecrets.get(project.id) || {};
+              freshSecrets.set(project.id, { ...prev, production: d.clientSecret });
+              location.hash = `#/p/${project.id}/integration?env=production`;
+            }) }, 'Rotar clave de Producción')
+          : null,
         h('button', { class: 'btn danger', onclick: guard(body, async () => {
           if (prompt(`Escribe "${project.name}" para eliminar el proyecto y TODOS sus usuarios:`) !== project.name) return;
           await api(`/projects/${project.id}`, 'DELETE');
@@ -857,7 +1164,7 @@ async function route() {
     if (parts[0] === 'new') return showNewProject();
     if (parts[0] === 'profile' || parts[0] === 'account') return await showProfile();
     if (parts[0] === 'collaborators') return await showCollaborators();
-    if (parts[0] === 'p' && parts[1]) return await showProject(parts[1], parts[2]);
+    if (parts[0] === 'p' && parts[1]) return await showProject(parts[1], parts[2], query);
     await showProjects();
   } catch (err) {
     if (err.message !== 'Sesión expirada') render(msg('error', err.message));

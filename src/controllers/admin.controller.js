@@ -1,6 +1,6 @@
 import prisma from '../lib/prisma.js';
 import { hashPassword, comparePassword, dummyCompare, validatePassword } from '../lib/password.js';
-import { generateClientCredentials, randomToken, sha256, slugify } from '../lib/crypto.js';
+import { generateClientCredentials, generateLiveClientCredentials, randomToken, sha256, slugify } from '../lib/crypto.js';
 import { generateProjectKeys } from '../lib/keys.js';
 import { signAdminToken, ADMIN_COOKIE, adminCookieOptions } from '../middlewares/admin.middleware.js';
 import { config } from '../config/env.js';
@@ -13,11 +13,20 @@ import * as schemas from '../lib/schemas.js';
 import { UNLOCK_DATA } from '../lib/lockout.js';
 import { listActiveSessions, revokeSession, revokeUserSessions, revokeProjectSessions } from '../lib/sessions.js';
 
-// Nunca exponer secretos al panel (incluyendo smtpPassEnc)
-const serializeProject = ({ clientSecretHash, signingSecret, privateKeyEnc, publicKeyPem, smtpPassEnc, ...project }) => ({
+// Nunca exponer secretos al panel (incluyendo smtpPassEnc y liveClientSecretHash)
+const serializeProject = ({
+  clientSecretHash,
+  liveClientSecretHash,
+  signingSecret,
+  privateKeyEnc,
+  publicKeyPem,
+  smtpPassEnc,
+  ...project
+}) => ({
   ...project,
   hasSmtpPassword: Boolean(smtpPassEnc),
   jwksUrl: project.clientId ? `${config.publicApiUrl || ''}/api/v1/jwks/${project.clientId}` : undefined,
+  liveJwksUrl: project.liveClientId ? `${config.publicApiUrl || ''}/api/v1/jwks/${project.liveClientId}` : null,
 });
 
 const serializeUser = ({ passwordHash, resetTokenHash, resetTokenExpiry, ...user }) => user;
@@ -186,6 +195,11 @@ export const listProjects = async (req, res) => {
 };
 
 const DEFAULT_PROJECT_ROLES = ['admin', 'staff'];
+const DEFAULT_SECURITY_POLICY = {
+  sessionHours: 24,
+  accessTokenMinutes: 15,
+  minPasswordLength: 8,
+};
 
 export const createProject = async (req, res) => {
   const body = validate(schemas.createProjectSchema, req.body);
@@ -220,9 +234,9 @@ export const createProject = async (req, res) => {
       smtpUser: body.smtpUser ?? null,
       smtpPassEnc: body.smtpPass ? encryptSecret(body.smtpPass, config.secretsKey) : null,
       allowApiProvisioning: Boolean(body.allowApiProvisioning),
-      ...(body.sessionHours !== undefined && { sessionHours: body.sessionHours }),
-      ...(body.accessTokenMinutes !== undefined && { accessTokenMinutes: body.accessTokenMinutes }),
-      ...(body.minPasswordLength !== undefined && { minPasswordLength: body.minPasswordLength }),
+      sessionHours: body.sessionHours ?? DEFAULT_SECURITY_POLICY.sessionHours,
+      accessTokenMinutes: body.accessTokenMinutes ?? DEFAULT_SECURITY_POLICY.accessTokenMinutes,
+      minPasswordLength: body.minPasswordLength ?? DEFAULT_SECURITY_POLICY.minPasswordLength,
       requireStrongPassword: Boolean(body.requireStrongPassword),
       origins: { create: originData },
       roles: { create: roleNames.map((name) => ({ name })) },
@@ -280,9 +294,96 @@ export const deleteProject = async (req, res) => {
   return res.json({ message: 'Proyecto eliminado junto con sus usuarios' });
 };
 
-// Genera nuevo clientSecret y nuevas claves RS256; revoca todas las sesiones del proyecto
+// Terminar registro de producción: guarda dominios https://, URLs y correo/SMTP,
+// y genera/activa las claves de Producción (liveClientId + liveClientSecret).
+export const activateProduction = async (req, res) => {
+  const project = await prisma.project.findUnique({
+    where: { id: req.params.id },
+    include: { origins: true },
+  });
+  if (!project) throw notFound('Proyecto no encontrado', 'PROJECT_NOT_FOUND');
+
+  const { productionOrigins, smtpPass, ...settings } = validate(schemas.activateProductionSchema, req.body);
+
+  const normalizedOrigins = [];
+  for (const raw of productionOrigins ?? []) {
+    const url = normalizeOrigin(raw);
+    if (!url || !url.startsWith('https://')) {
+      throw badRequest(`Dominio de producción inválido (debe iniciar con https://): ${raw}`, 'INVALID_ORIGIN');
+    }
+    if (!normalizedOrigins.includes(url)) normalizedOrigins.push(url);
+  }
+
+  const existingProdUrls = new Set(
+    project.origins.filter((o) => o.environment === 'production' && o.isActive).map((o) => o.url)
+  );
+  if (normalizedOrigins.length === 0 && existingProdUrls.size === 0) {
+    throw badRequest('Agrega al menos un dominio de producción con https:// para activar producción', 'PRODUCTION_ORIGIN_REQUIRED');
+  }
+
+  const data = { ...settings };
+  if (smtpPass !== undefined) {
+    data.smtpPassEnc = smtpPass ? encryptSecret(smtpPass, config.secretsKey) : null;
+  }
+  if (data.smtpHost === null) {
+    data.smtpPort = null;
+    data.smtpUser = null;
+    data.smtpPassEnc = null;
+  }
+
+  // Si aún no tiene claves de producción, las generamos y activamos ahora
+  let liveClientSecret = null;
+  if (!project.liveClientId || !project.liveClientSecretHash) {
+    const creds = generateLiveClientCredentials(slugify(project.name));
+    liveClientSecret = creds.liveClientSecret;
+    data.liveClientId = creds.liveClientId;
+    data.liveClientSecretHash = sha256(creds.liveClientSecret);
+  }
+  data.liveEnabled = true;
+  if (!project.liveActivatedAt) data.liveActivatedAt = new Date();
+
+  const existingAll = new Map(project.origins.map((o) => [o.url, o]));
+  for (const url of normalizedOrigins) {
+    const match = existingAll.get(url);
+    if (!match) {
+      await prisma.projectOrigin.create({ data: { projectId: project.id, url, environment: 'production', isActive: true } });
+    } else if (match.environment !== 'production' || !match.isActive) {
+      await prisma.projectOrigin.update({ where: { id: match.id }, data: { environment: 'production', isActive: true } });
+    }
+  }
+
+  const updated = await prisma.project.update({
+    where: { id: project.id },
+    data,
+    include: { origins: true, roles: true, _count: { select: { users: true } } },
+  });
+
+  return res.json({
+    project: serializeProject(updated),
+    liveClientId: updated.liveClientId,
+    liveClientSecret,
+    alreadyActive: !liveClientSecret,
+  });
+};
+
+// Genera nuevo clientSecret (de pruebas o de producción) y nuevas claves RS256; revoca sesiones
 export const rotateSecret = async (req, res) => {
   const project = await requireProject(req.params.id);
+  const { env = 'test' } = validate(schemas.rotateSecretSchema, req.body || {});
+
+  if (env === 'production') {
+    if (!project.liveEnabled || !project.liveClientId) {
+      throw badRequest('Primero activa producción terminando el registro del proyecto', 'PRODUCTION_NOT_ENABLED');
+    }
+    const clientSecret = `cs_live_${randomToken(32)}`;
+    const keys = await generateProjectKeys();
+    await prisma.project.update({
+      where: { id: project.id },
+      data: { liveClientSecretHash: sha256(clientSecret), ...keys, signingSecret: null },
+    });
+    await revokeProjectSessions(project.id, 'CREDENTIALS_ROTATED');
+    return res.json({ env: 'production', clientId: project.liveClientId, clientSecret });
+  }
 
   const clientSecret = `cs_${randomToken(32)}`;
   const keys = await generateProjectKeys();
@@ -291,7 +392,7 @@ export const rotateSecret = async (req, res) => {
     data: { clientSecretHash: sha256(clientSecret), ...keys, signingSecret: null },
   });
   await revokeProjectSessions(project.id, 'CREDENTIALS_ROTATED');
-  return res.json({ clientId: project.clientId, clientSecret });
+  return res.json({ env: 'test', clientId: project.clientId, clientSecret });
 };
 
 // ---------- Orígenes ----------

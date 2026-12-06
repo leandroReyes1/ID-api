@@ -608,6 +608,101 @@ pre {
   color: var(--id-gray-light);
 }
 
+/* ---------- Pruebas vs Producción (Integración y Dominios) ---------- */
+.setup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(22, 168, 129, 0.08));
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.setup-banner-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--id-white);
+  flex: 1 1 320px;
+}
+
+.env-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  flex-wrap: wrap;
+}
+
+.env-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  color: var(--id-gray-light);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.env-tab:hover {
+  color: var(--id-white);
+  background: rgba(154, 166, 182, 0.08);
+}
+
+.env-tab.active {
+  background: rgba(22, 168, 129, 0.18);
+  color: var(--id-green-light);
+  box-shadow: inset 0 0 0 1px rgba(43, 208, 154, 0.45);
+}
+
+.env-tab.active.test {
+  background: rgba(245, 158, 11, 0.16);
+  color: #FCD34D;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.42);
+}
+
+.split-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0 8px;
+  flex-wrap: wrap;
+}
+
+.method-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.method-badge.post { background: rgba(22, 168, 129, 0.2); color: var(--id-green-light); }
+.method-badge.get { background: rgba(56, 189, 248, 0.18); color: #7DD3FC; }
+.method-badge.patch { background: rgba(245, 158, 11, 0.2); color: #FCD34D; }
+
 .inline-select {
   width: auto;
   min-width: 120px;

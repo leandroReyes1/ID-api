@@ -31,9 +31,9 @@ export const config = {
   // Clave maestra para cifrar las claves privadas de los proyectos en la base de datos
   secretsKey: process.env.SECRETS_KEY,
   publicApiUrl: process.env.PUBLIC_API_URL || '',
-  // Bloqueo temporal de cuenta tras intentos fallidos de contraseña
+  // Bloqueo temporal de cuenta tras intentos fallidos de contraseña (regla estándar: 3 intentos)
   lockout: {
-    maxAttempts: int(process.env.LOCKOUT_MAX_ATTEMPTS, 5),
+    maxAttempts: int(process.env.LOCKOUT_MAX_ATTEMPTS, 3),
     minutes: int(process.env.LOCKOUT_MINUTES, 15),
   },
   smtp: {
