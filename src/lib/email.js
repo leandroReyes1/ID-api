@@ -174,3 +174,37 @@ export const sendTestEmail = async (project, to) => {
     `,
   });
 };
+
+// Correo de recuperación de contraseña para administradores y colaboradores del panel ID
+export const sendAdminResetPasswordEmail = async (to, adminName, resetToken) => {
+  const baseUrl = (config.publicApiUrl || `http://localhost:${config.port}`).replace(/\/$/, '');
+  const resetLink = `${baseUrl}/admin/#/reset-password?token=${encodeURIComponent(resetToken)}`;
+  const safeLink = escapeHtml(resetLink);
+  const greeting = adminName ? `Hola ${escapeHtml(adminName)},` : 'Hola,';
+
+  await sendMail(
+    { name: 'ID · Access & Identity', mailFromName: 'ID · Access & Identity', mailFromEmail: config.smtp.user },
+    {
+      to,
+      subject: 'Restablecer contraseña — ID Panel',
+      html: `
+        <div style="font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;max-width:520px;margin:0 auto;background:#0F1B2E;color:#FFFFFF;border-radius:12px;overflow:hidden;">
+          <div style="padding:24px 28px;background:#0B1320;border-bottom:2px solid #16A881;">
+            <strong style="font-size:20px;letter-spacing:.5px;">ID</strong>
+            <span style="color:#9AA6B6;font-size:12px;letter-spacing:1.5px;margin-left:8px;">ACCESS &amp; IDENTITY</span>
+          </div>
+          <div style="padding:28px;">
+            <h2 style="margin:0 0 12px;color:#FFFFFF;">Recuperación de contraseña</h2>
+            <p style="color:#9AA6B6;">${greeting}</p>
+            <p style="color:#E2E8F0;">Recibimos una solicitud para restablecer tu contraseña del panel de administración de <strong>ID</strong>.</p>
+            <p style="margin:24px 0;">
+              <a href="${safeLink}" style="display:inline-block;padding:12px 24px;background:#16A881;color:#FFFFFF;text-decoration:none;border-radius:8px;font-weight:600;">Restablecer contraseña</a>
+            </p>
+            <p style="font-size:13px;color:#9AA6B6;">Si el botón no funciona, copia y pega este enlace:<br/><span style="color:#2BD09A;word-break:break-all;">${safeLink}</span></p>
+            <p style="font-size:12px;color:#5B6678;margin-top:20px;">Este enlace expira en 15 minutos. Si no solicitaste este cambio, ignora este correo.</p>
+          </div>
+        </div>
+      `,
+    }
+  );
+};

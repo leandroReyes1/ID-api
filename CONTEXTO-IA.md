@@ -82,7 +82,8 @@ AUTH-CENTRAL/
 - **User**: `projectId`, `username`, `email?`, `passwordHash`, `roleId?`, `isActive`, `mustChangePassword`, `recommendPasswordChange`, `failedLoginCount`, `lockedUntil?`, `resetTokenHash?`, `resetTokenExpiry?`. Únicos `(projectId, username)` y `(projectId, email)`.
 - **Session**: `projectId`, `userId`, `refreshTokenHash`, `prevRefreshTokenHash?`, `expiresAt`, `revokedAt?`, `revokedReason?`, `ip?`, `userAgent?`, `createdAt`, `lastUsedAt`.
 - **IdempotencyRecord**: `projectId`, `key`, `requestHash`, `responseStatus`, `responseBody`, `createdAt`. Único `(projectId, key)`.
-- **AdminUser**, **AuditLog** (`projectId?`, `userId?`, `event`, `identifier?`, `ip?`).
+- **AdminUser**: `name?`, `email` (único), `passwordHash`, `role` (`owner` | `editor` | `viewer`, def. `owner`), `isActive`, `resetTokenHash?`, `resetTokenExpiry?`, `createdAt`, `updatedAt`.
+- **AuditLog** (`projectId?`, `userId?`, `event`, `identifier?`, `ip?`).
 
 Relaciones de `Project` → origins/roles/users/sessions/logs en cascada; `User.role` es `SetNull`.
 
@@ -111,11 +112,11 @@ Todas exigen **`X-Client-Id`** y **`X-Client-Secret`** (`requireClient`). Si tra
 
 ## 8. API del panel (`/api/admin`)
 
-Cookie `admin_token` (HttpOnly, SameSite=Strict, 8 h). Sesión: `POST /login`, `/logout`, `GET /me`, `POST /change-password` (≥10 caracteres), `GET /connection-info`. Proyectos: CRUD + `POST /projects/:id/rotate-secret` (nuevo secreto **y** nuevas claves RS256; revoca sesiones). Orígenes y roles: alta/baja. Usuarios: CRUD, `POST …/users/:userId/unlock`, `DELETE …/users/:userId/sessions`. Sesiones: `GET /projects/:id/sessions`, `DELETE …/sessions/:sessionId`. Auditoría: `GET …/audit` (últimos 200). Todas las entradas pasan por esquemas de validación (`lib/schemas.js`).
+Cookie `admin_token` (HttpOnly, SameSite=Strict, 8 h); `requireAdmin` consulta el estado/rol real en BD en cada petición. Sesión y recuperación: `POST /login`, `/logout`, `POST /forgot-password`, `POST /reset-password`, `GET /me`, `PATCH /profile`, `POST /change-password` (≥10 caracteres), `GET /connection-info`. Colaboradores (`owner`): `GET/POST /collaborators`, `PATCH/DELETE /collaborators/:adminId`. Roles del panel: `owner` (total), `editor` (gestiona proyectos/usuarios/sesiones sin colaboradores ni borrar/rotar proyectos), `viewer` (solo lectura). Proyectos: CRUD + `rotate-secret` + `test-email`. Orígenes, roles, usuarios, sesiones y auditoría con esquemas de validación (`lib/schemas.js`).
 
 ## 9. Panel (`/admin/`)
 
-Lista de proyectos (Cliente, Proyecto, Client ID, Usuarios, Estado); crear proyecto; detalle con pestañas **Usuarios** (crear, forzar cambio de clave, cambiar clave, desbloquear, cerrar sesiones, desactivar, eliminar), **Sesiones** (activas, revocar), **Orígenes**, **Roles**, **Ajustes** (incl. vida del access token, JWKS URL, rotar credenciales, eliminar), **Auditoría**; y **Mi cuenta** (cambiar contraseña del administrador). DOM con `textContent` (sin `innerHTML`).
+Diseño oscuro de marca **ID · Access & Identity** (paleta `#0B1320`, `#0F1B2E`, `#16A881 → #2BD09A`, fuente `Inter`, logos en `public/admin/assets/`, footer de Nagual Tech Studio — Desarrollo Tecnológico de Antequera S.A.S. de C.V.). Login con ver/ocultar contraseña y recuperación por correo; lista de proyectos con estadísticas y buscador; detalle con pestañas **Usuarios**, **Sesiones**, **Orígenes**, **Roles**, **Ajustes** (incl. correo oficial/SMTP y prueba) y **Auditoría**; **Mi perfil** con gestión de colaboradores (`owner`). La interfaz se adapta al rol (`viewer` solo lectura). DOM con `textContent` (sin `innerHTML`).
 
 ## 10. Plantilla `auth-client`
 

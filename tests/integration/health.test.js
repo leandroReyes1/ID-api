@@ -73,6 +73,6 @@ describe('monitoreo y manejo de errores', () => {
   test('el panel estático se sirve en /admin/', async () => {
     const res = await ctx.request('/admin/');
     assert.equal(res.status, 200);
-    assert.match(res.text, /ID · Panel/);
+    assert.match(res.text, /ID · Access/);
   });
 });

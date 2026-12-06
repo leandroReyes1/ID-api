@@ -38,9 +38,30 @@ const resetUrl = httpUrl;
 const environment = () => s.enum({ values: ['development', 'production'], optional: true });
 
 export const adminLoginSchema = { email: s.string({ min: 1, max: 254, trim: true }), password: s.string({ min: 1, max: 200 }) };
+export const adminForgotPasswordSchema = { email: s.email() };
+export const adminResetPasswordSchema = { token: s.string({ min: 10, max: 200 }), newPassword: s.string({ min: 10, max: 72 }) };
 export const adminChangePasswordSchema = {
   currentPassword: s.string({ min: 1, max: 200 }),
   newPassword: s.string({ min: 10, max: 72 }),
+};
+export const adminUpdateProfileSchema = {
+  name: nullableText(100),
+};
+
+const adminRole = (opts = {}) => s.enum({ values: ['owner', 'editor', 'viewer'], ...opts });
+
+export const createCollaboratorSchema = {
+  name: nullableText(100),
+  email: s.email(),
+  password: s.string({ min: 10, max: 72 }),
+  role: adminRole(),
+};
+
+export const updateCollaboratorSchema = {
+  name: nullableText(100),
+  role: adminRole({ optional: true }),
+  isActive: s.boolean({ optional: true }),
+  password: s.string({ min: 10, max: 72, optional: true }),
 };
 
 const projectSettings = {

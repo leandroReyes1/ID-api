@@ -32,6 +32,8 @@ export function createApp() {
       contentSecurityPolicy: {
         directives: {
           ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+          'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          'font-src': ["'self'", 'https://fonts.gstatic.com', 'data:'],
           // En local (http) no forzamos https para que el panel cargue
           'upgrade-insecure-requests': config.nodeEnv === 'production' ? [] : null,
         },

@@ -41,12 +41,22 @@ export const adminLoginLimiter = rateLimit({
   message: limited('Demasiados intentos. Intenta de nuevo en 15 minutos.'),
 });
 
-// Límite para recuperación de contraseña
+// Límite para recuperación de contraseña de proyectos
 export const resetLimiter = rateLimit({
   windowMs: WINDOW,
   limit: max('RATE_LIMIT_RESET', 10),
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => `${req.get('x-client-id') || 'anon'}|${ipKeyGenerator(req.ip)}`,
+  message: limited('Demasiadas solicitudes de recuperación. Intenta más tarde.'),
+});
+
+// Límite para recuperación de contraseña del panel de administración: por IP
+export const adminResetLimiter = rateLimit({
+  windowMs: WINDOW,
+  limit: max('RATE_LIMIT_RESET', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(req.ip),
   message: limited('Demasiadas solicitudes de recuperación. Intenta más tarde.'),
 });

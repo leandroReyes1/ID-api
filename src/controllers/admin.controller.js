@@ -6,7 +6,8 @@ import { signAdminToken, ADMIN_COOKIE, adminCookieOptions } from '../middlewares
 import { config } from '../config/env.js';
 import { AppError, badRequest, notFound, unauthorized } from '../lib/errors.js';
 import { encryptSecret } from '../lib/secretBox.js';
-import { sendTestEmail } from '../lib/email.js';
+import { sendTestEmail, sendAdminResetPasswordEmail } from '../lib/email.js';
+import { logger } from '../lib/logger.js';
 import { validate } from '../lib/validate.js';
 import * as schemas from '../lib/schemas.js';
 import { UNLOCK_DATA } from '../lib/lockout.js';
@@ -20,6 +21,7 @@ const serializeProject = ({ clientSecretHash, signingSecret, privateKeyEnc, publ
 });
 
 const serializeUser = ({ passwordHash, resetTokenHash, resetTokenExpiry, ...user }) => user;
+const serializeAdmin = ({ passwordHash, resetTokenHash, resetTokenExpiry, ...admin }) => admin;
 
 const normalizeOrigin = (value) => {
   try {
@@ -42,17 +44,17 @@ const assertPassword = (password, project) => {
   if (error) throw badRequest(error, 'PASSWORD_POLICY');
 };
 
-// ---------- Sesión de administrador ----------
+// ---------- Sesión de administrador y recuperación ----------
 
 export const adminLogin = async (req, res) => {
   const { email, password } = validate(schemas.adminLoginSchema, req.body);
 
   const admin = await prisma.adminUser.findUnique({ where: { email: email.toLowerCase() } });
-  const valid = admin ? await comparePassword(password, admin.passwordHash) : await dummyCompare(password);
-  if (!admin || !valid) throw unauthorized('Credenciales inválidas', 'INVALID_CREDENTIALS');
+  const valid = admin && admin.isActive ? await comparePassword(password, admin.passwordHash) : await dummyCompare(password);
+  if (!admin || !admin.isActive || !valid) throw unauthorized('Credenciales inválidas', 'INVALID_CREDENTIALS');
 
   res.cookie(ADMIN_COOKIE, signAdminToken(admin), adminCookieOptions);
-  return res.json({ admin: { id: admin.id, email: admin.email } });
+  return res.json({ admin: serializeAdmin(admin) });
 };
 
 export const adminLogout = (req, res) => {
@@ -60,9 +62,54 @@ export const adminLogout = (req, res) => {
   return res.json({ message: 'Sesión cerrada' });
 };
 
+export const adminForgotPassword = async (req, res) => {
+  const { email } = validate(schemas.adminForgotPasswordSchema, req.body);
+  const admin = await prisma.adminUser.findUnique({ where: { email } });
+
+  if (admin && admin.isActive) {
+    try {
+      const resetToken = randomToken(32);
+      await prisma.adminUser.update({
+        where: { id: admin.id },
+        data: { resetTokenHash: sha256(resetToken), resetTokenExpiry: new Date(Date.now() + 15 * 60 * 1000) },
+      });
+      await sendAdminResetPasswordEmail(admin.email, admin.name, resetToken);
+    } catch (error) {
+      logger.error('admin_forgot_password_failed', { adminId: admin.id, error });
+    }
+  }
+
+  return res.json({ message: 'Si el correo está registrado, enviamos un enlace para restablecer tu contraseña' });
+};
+
+export const adminResetPassword = async (req, res) => {
+  const { token, newPassword } = validate(schemas.adminResetPasswordSchema, req.body);
+
+  const admin = await prisma.adminUser.findFirst({
+    where: { resetTokenHash: sha256(token), resetTokenExpiry: { gt: new Date() }, isActive: true },
+  });
+  if (!admin) throw badRequest('El enlace es inválido o expiró', 'RESET_TOKEN_INVALID');
+
+  await prisma.adminUser.update({
+    where: { id: admin.id },
+    data: { passwordHash: await hashPassword(newPassword), resetTokenHash: null, resetTokenExpiry: null },
+  });
+
+  return res.json({ message: 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.' });
+};
+
 export const adminMe = (req, res) => res.json({ admin: req.admin });
 
-// El administrador cambia su propia contraseña (pide la actual)
+export const adminUpdateProfile = async (req, res) => {
+  const data = validate(schemas.adminUpdateProfileSchema, req.body);
+  const updated = await prisma.adminUser.update({
+    where: { id: req.admin.id },
+    data,
+  });
+  return res.json({ admin: serializeAdmin(updated) });
+};
+
+// El administrador o colaborador cambia su propia contraseña (pide la actual)
 export const adminChangePassword = async (req, res) => {
   const { currentPassword, newPassword } = validate(schemas.adminChangePasswordSchema, req.body);
 
@@ -73,6 +120,59 @@ export const adminChangePassword = async (req, res) => {
 
   await prisma.adminUser.update({ where: { id: admin.id }, data: { passwordHash: await hashPassword(newPassword) } });
   return res.json({ message: 'Contraseña actualizada' });
+};
+
+// ---------- Colaboradores del panel (solo role: owner) ----------
+
+export const listCollaborators = async (req, res) => {
+  const admins = await prisma.adminUser.findMany({ orderBy: { createdAt: 'asc' } });
+  return res.json({ collaborators: admins.map(serializeAdmin) });
+};
+
+export const createCollaborator = async (req, res) => {
+  const body = validate(schemas.createCollaboratorSchema, req.body);
+  const created = await prisma.adminUser.create({
+    data: {
+      name: body.name ?? null,
+      email: body.email,
+      passwordHash: await hashPassword(body.password),
+      role: body.role,
+      isActive: true,
+    },
+  });
+  return res.status(201).json({ collaborator: serializeAdmin(created) });
+};
+
+export const updateCollaborator = async (req, res) => {
+  const target = await prisma.adminUser.findUnique({ where: { id: req.params.adminId } });
+  if (!target) throw notFound('Colaborador no encontrado', 'ADMIN_NOT_FOUND');
+
+  const { password, ...data } = validate(schemas.updateCollaboratorSchema, req.body);
+
+  if (target.id === req.admin.id && ((data.role && data.role !== 'owner') || data.isActive === false)) {
+    throw badRequest('No puedes quitarte el rol de propietario ni desactivarte a ti mismo', 'CANNOT_MODIFY_SELF');
+  }
+
+  if (password !== undefined) {
+    data.passwordHash = await hashPassword(password);
+    data.resetTokenHash = null;
+    data.resetTokenExpiry = null;
+  }
+
+  const updated = await prisma.adminUser.update({ where: { id: target.id }, data });
+  return res.json({ collaborator: serializeAdmin(updated) });
+};
+
+export const deleteCollaborator = async (req, res) => {
+  const target = await prisma.adminUser.findUnique({ where: { id: req.params.adminId } });
+  if (!target) throw notFound('Colaborador no encontrado', 'ADMIN_NOT_FOUND');
+
+  if (target.id === req.admin.id) {
+    throw badRequest('No puedes eliminar tu propia cuenta', 'CANNOT_MODIFY_SELF');
+  }
+
+  await prisma.adminUser.delete({ where: { id: target.id } });
+  return res.json({ message: 'Colaborador eliminado' });
 };
 
 // ---------- Proyectos ----------

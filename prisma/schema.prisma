@@ -13,6 +13,12 @@ enum OriginEnv {
   production
 }
 
+enum AdminRole {
+  owner
+  editor
+  viewer
+}
+
 // Cada proyecto/aplicación cliente registrado en la API central
 model Project {
   id                    String    @id @default(uuid())
@@ -132,12 +138,20 @@ model Session {
   @@index([expiresAt])
 }
 
-// Administradores del panel (solo tú)
+// Administradores y colaboradores del panel
 model AdminUser {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  createdAt    DateTime @default(now())
+  id               String    @id @default(uuid())
+  name             String?
+  email            String    @unique
+  passwordHash     String
+  role             AdminRole @default(owner)
+  isActive         Boolean   @default(true)
+  resetTokenHash   String?
+  resetTokenExpiry DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @default(now()) @updatedAt
+
+  @@index([resetTokenHash])
 }
 
 model AuditLog {
