@@ -487,25 +487,24 @@ pre {
 .footer-inner {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 30px 24px;
-  min-height: 120px;
+  padding: 14px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .footer-brand {
   display: inline-flex;
   align-items: center;
-  gap: 18px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
 .nagual-logo-wrap {
-  width: 210px;
-  height: 80px;
+  width: 154px;
+  height: 54px;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
@@ -514,8 +513,8 @@ pre {
 }
 
 .nagual-logo {
-  width: 230px;
-  height: 230px;
+  width: 165px;
+  height: 165px;
   object-fit: contain;
   display: block;
   flex-shrink: 0;
@@ -525,13 +524,13 @@ pre {
 .footer-brand-copy {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-left: 18px;
+  gap: 2px;
+  padding-left: 14px;
   border-left: 1px solid var(--line-strong);
 }
 
 .footer-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.12em;
@@ -539,7 +538,7 @@ pre {
 }
 
 .footer-studio {
-  font-size: 15.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--id-white);
   letter-spacing: 0.01em;
@@ -549,18 +548,18 @@ pre {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 5px;
+  gap: 3px;
   text-align: right;
 }
 
 .footer-company {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--id-white);
 }
 
 .footer-product {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.15em;
