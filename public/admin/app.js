@@ -132,7 +132,13 @@ function updateTopbar(admin) {
 // ---------- Vistas públicas de acceso (Login / Olvidé / Restablecer) ----------
 function authHeader(subtitle) {
   return h('div', { class: 'auth-header' },
-    h('img', { src: 'assets/ID2-logo-horizontal-oscuro.png', alt: 'ID · Access & Identity', class: 'auth-logo' }),
+    h('div', { class: 'auth-brand' },
+      h('img', { src: 'assets/ID2-icono.png', alt: 'ID', class: 'auth-icon' }),
+      h('div', { class: 'brand-lockup' },
+        h('div', { class: 'brand-title-row' },
+          h('span', { class: 'brand-title auth-title' }, 'ID'),
+          h('span', { class: 'status-dot', title: 'Servicio en línea' })),
+        h('span', { class: 'brand-sub auth-brand-sub' }, 'ACCESS & IDENTITY'))),
     h('p', { class: 'auth-sub' }, subtitle));
 }
 
