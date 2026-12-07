@@ -293,7 +293,7 @@ export const listProjects = async (req, res) => {
   return res.json({ projects: projects.map(serializeProject) });
 };
 
-const DEFAULT_PROJECT_ROLES = ['admin', 'staff'];
+const DEFAULT_PROJECT_ROLES = ['superadmin', 'admin', 'staff'];
 const DEFAULT_SECURITY_POLICY = {
   sessionHours: 24,
   accessTokenMinutes: 15,

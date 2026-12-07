@@ -63,7 +63,7 @@ describe('API del panel de administración', () => {
     assert.notEqual(row.clientSecretHash, created.body.clientSecret);
   });
 
-  test('crear proyecto sin roles asigna automáticamente los roles estándar admin y staff y la política fija', async () => {
+  test('crear proyecto sin roles asigna automáticamente los roles estándar superadmin, admin y staff y la política fija', async () => {
     const created = await adminReq('/api/admin/projects', { method: 'POST', body: { name: 'Proyecto Estándar' } });
     assert.equal(created.status, 201);
     ctx.tracked.projectIds.push(created.body.project.id);
@@ -71,7 +71,7 @@ describe('API del panel de administración', () => {
     const detail = await adminReq(`/api/admin/projects/${created.body.project.id}`);
     assert.equal(detail.status, 200);
     const names = detail.body.project.roles.map((r) => r.name).sort();
-    assert.deepEqual(names, ['admin', 'staff']);
+    assert.deepEqual(names, ['admin', 'staff', 'superadmin']);
     assert.equal(detail.body.project.sessionHours, 24);
     assert.equal(detail.body.project.accessTokenMinutes, 15);
     assert.equal(detail.body.project.minPasswordLength, 8);

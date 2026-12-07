@@ -483,6 +483,18 @@ code {
 .badge.off { background: rgba(239, 68, 68, 0.16); color: #FCA5A5; }
 .badge.warn { background: rgba(245, 158, 11, 0.18); color: #FCD34D; }
 .badge.role { background: rgba(43, 208, 154, 0.14); color: var(--id-green-light); border: 1px solid rgba(43, 208, 154, 0.3); }
+.badge.superadmin {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(234, 88, 12, 0.2));
+  color: #FDE68A;
+  border: 1px solid rgba(245, 158, 11, 0.6);
+  letter-spacing: 0.02em;
+}
+.role-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 
 .muted { color: var(--id-gray-light); font-size: 13.5px; }
 .subtle { color: var(--id-gray); font-size: 12.5px; }

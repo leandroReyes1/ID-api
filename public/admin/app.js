@@ -15,13 +15,29 @@ const ROLE_LABELS = {
 };
 
 const PROJECT_ROLE_INFO = {
-  admin: { label: 'Administrador', desc: 'Control total del proyecto y gestión de su equipo' },
+  superadmin: { label: 'SuperAdmin · Control', desc: 'Control total de plataforma (gestión global, suscripciones y panel privado)' },
+  admin: { label: 'Administrador', desc: 'Control total de su negocio/estudio y gestión de su equipo' },
   staff: { label: 'Personal operativo (Staff)', desc: 'Acceso limitado para trabajadores (recepción, atención, caja, etc.)' },
 };
+
+const ROLE_ORDER = { superadmin: 0, admin: 1, staff: 2 };
+const sortProjectRoles = (roles = []) =>
+  [...roles].sort((a, b) => (ROLE_ORDER[a.name] ?? 99) - (ROLE_ORDER[b.name] ?? 99) || a.name.localeCompare(b.name));
 
 const formatProjectRole = (name) => {
   const info = PROJECT_ROLE_INFO[name];
   return info ? `${name} — ${info.label}` : name;
+};
+
+const renderRoleBadge = (roleName) => {
+  if (!roleName) return h('span', { class: 'subtle' }, '—');
+  if (roleName === 'superadmin') {
+    return h('span', { class: 'badge superadmin', title: PROJECT_ROLE_INFO.superadmin.desc }, '★ SuperAdmin · Control');
+  }
+  if (roleName === 'admin') {
+    return h('span', { class: 'badge role', title: PROJECT_ROLE_INFO.admin.desc }, 'admin');
+  }
+  return h('span', { class: 'badge', title: PROJECT_ROLE_INFO[roleName]?.desc || roleName }, roleName);
 };
 
 const securityPolicyBox = (title = 'Regla de seguridad estándar (automática)') =>
@@ -342,7 +358,8 @@ function showNewProject() {
     h('div', { class: 'default-roles-box' },
       h('div', { class: 'default-roles-title' }, 'Roles incluidos automáticamente'),
       h('div', { class: 'role-pill-row' },
-        h('div', { class: 'role-pill' }, h('code', {}, 'admin'), h('span', {}, 'Administrador — control total')),
+        h('div', { class: 'role-pill' }, h('span', { class: 'badge superadmin' }, '★ SuperAdmin · Control'), h('span', {}, 'superadmin')),
+        h('div', { class: 'role-pill' }, h('code', {}, 'admin'), h('span', {}, 'Administrador — negocio/estudio')),
         h('div', { class: 'role-pill' }, h('code', {}, 'staff'), h('span', {}, 'Personal operativo — panel limitado')))),
     securityPolicyBox('Regla de seguridad fija para ambos roles'),
     h('label', { class: 'check-label', style: 'margin-top:16px' }, f.provisioning, 'Permitir creación y suspensión de usuarios por API (ej. altas tras pago o creación de personal staff)'),
@@ -392,7 +409,7 @@ const data = await res.json();
 //   token: "eyJ...",           // Access token JWT (15 min)
 //   refreshToken: "uuid.hex",  // Refresh token (24 horas)
 //   expiresIn: 900,
-//   user: { id, username, email, role } // role: "admin" | "staff"
+//   user: { id, username, email, role } // role: "superadmin" | "admin" | "staff"
 // }`;
 }
 
@@ -410,7 +427,7 @@ const res = await fetch('${authApiUrl}/api/v1/users/provision', {
     email: 'recepcion@miempresa.com',
     recoveryEmail: 'respaldo@gmail.com', // opcional: correo de recuperación
     name: 'Ana Recepción',
-    role: 'staff',                       // 'admin' o 'staff'
+    role: 'staff',                       // 'superadmin' | 'admin' | 'staff'
     sendEmail: true,                     // envía clave temporal por correo
     passwordChangeMode: 'recommended',   // 'recommended' | 'required' | 'none'
   }),
@@ -576,7 +593,7 @@ async function tabIntegration(body, project, query = new URLSearchParams()) {
     h('pre', {}, envText));
 
   const endpoints = [
-    ['POST', 'post', `${authApiUrl}/api/v1/auth/login`, 'Iniciar sesión (admin o staff)'],
+    ['POST', 'post', `${authApiUrl}/api/v1/auth/login`, 'Iniciar sesión (superadmin, admin o staff)'],
     ['POST', 'post', `${authApiUrl}/api/v1/auth/refresh`, 'Renovar access token (15 min)'],
     ['POST', 'post', `${authApiUrl}/api/v1/auth/verify`, 'Verificar access token'],
     ['POST', 'post', `${authApiUrl}/api/v1/auth/logout`, 'Cerrar sesión'],
@@ -634,7 +651,7 @@ function buildAiPrompt(project, { env, scope, stack }) {
   const clientId = isProd ? project.liveClientId : project.clientId;
   const jwksUrl = `${authApiUrl}/api/v1/jwks/${clientId}`;
   const rolesList = (project.roles || []).map((r) => r.name);
-  const rolesText = rolesList.length ? rolesList.join(', ') : 'admin, staff';
+  const rolesText = rolesList.length ? rolesList.join(', ') : 'superadmin, admin, staff';
 
   const includeAuth = scope === 'full' || scope === 'auth';
   const includeProvision = scope === 'full' || scope === 'provision';
@@ -669,8 +686,9 @@ function buildAiPrompt(project, { env, scope, stack }) {
     `   - Refresh token rotativo: **24 horas**.`,
     `   - Bloqueo temporal automático tras **3 intentos fallidos** (15 minutos).`,
     `   - Contraseña mínima: **8 caracteres**.`,
-    `4. **Roles y separación de permisos (\`admin\` vs \`staff\`):**`,
-    `   - \`admin\`: acceso total al panel de "${project.name}", configuración del negocio y creación/suspensión de personal \`staff\`.`,
+    `4. **Roles y separación de permisos (\`superadmin\`, \`admin\` y \`staff\`):**`,
+    `   - \`superadmin\`: rol exclusivo del panel privado de control de plataforma (gestión global, suscripciones y soporte). Nunca debe poder auto-registrarse públicamente; solo se asigna desde la consola de ID o vía API servidor-a-servidor.`,
+    `   - \`admin\`: acceso total al panel de su negocio/estudio dentro de "${project.name}" y gestión de su personal \`staff\`.`,
     `   - \`staff\`: panel operativo limitado (recepción/atención/caja). Oculta módulos administrativos en UI **y protege cada ruta restringida en el backend devolviendo \`403 Forbidden\`**.`,
     `   - En la BD de "${project.name}" guarda únicamente el \`auth_user_id\` (\`user.id\` / \`sub\` devuelto por ID) enlazado al registro de negocio (sucursal/estudio/perfil interno).`,
     '',
@@ -944,6 +962,8 @@ async function tabUsers(body, project) {
   const [{ users }, { project: full }] = await Promise.all([api(`/projects/${project.id}/users`), api(`/projects/${project.id}`)]);
   const refresh = () => showProject(project.id, 'users');
 
+  const sortedRoles = sortProjectRoles(full.roles);
+
   if (canEdit()) {
     const pw = passwordField({ required: true, placeholder: 'Contraseña inicial' });
     const f = {
@@ -951,7 +971,7 @@ async function tabUsers(body, project) {
       email: h('input', { type: 'email', placeholder: 'principal@correo.com' }),
       recoveryEmail: h('input', { type: 'email', placeholder: 'respaldo@correo.com (opcional)' }),
       mustChange: h('input', { type: 'checkbox' }),
-      role: h('select', {}, h('option', { value: '' }, '— sin rol —'), full.roles.map((r) => h('option', { value: r.id }, formatProjectRole(r.name)))),
+      role: h('select', {}, h('option', { value: '' }, '— sin rol —'), sortedRoles.map((r) => h('option', { value: r.id }, formatProjectRole(r.name)))),
     };
     const form = h('form', { class: 'card' },
       h('h3', {}, 'Crear usuario'),
@@ -991,10 +1011,23 @@ async function tabUsers(body, project) {
         ? [h('tr', {}, h('td', { colspan: '5', class: 'muted' }, 'No hay usuarios que coincidan.'))]
         : list.map((u) => {
             const locked = u.lockedUntil && new Date(u.lockedUntil) > new Date();
+            let roleCell;
+            if (canEdit()) {
+              const roleSelect = h('select', { class: 'inline-select', 'aria-label': `Rol de ${u.username}` },
+                h('option', { value: '', selected: !u.roleId }, '— sin rol —'),
+                sortedRoles.map((r) => h('option', { value: r.id, selected: u.roleId === r.id }, formatProjectRole(r.name))));
+              roleSelect.addEventListener('change', guard(body, async () => {
+                await api(`/projects/${project.id}/users/${u.id}`, 'PATCH', { roleId: roleSelect.value || null });
+                await refresh();
+              }));
+              roleCell = h('td', {}, h('div', { class: 'role-cell' }, renderRoleBadge(u.role?.name), roleSelect));
+            } else {
+              roleCell = h('td', {}, renderRoleBadge(u.role?.name));
+            }
             return h('tr', {},
               h('td', {}, h('strong', {}, u.username)),
               h('td', {}, u.email || '—'),
-              h('td', {}, u.role ? h('span', { class: 'badge' }, u.role.name) : '—'),
+              roleCell,
               h('td', {},
                 h('span', { class: `badge ${u.isActive ? 'ok' : 'off'}` }, u.isActive ? 'Activo' : 'Inactivo'),
                 u.mustChangePassword ? h('span', { class: 'badge warn', style: 'margin-left:6px' }, 'Debe cambiar clave') : null,
@@ -1110,17 +1143,17 @@ async function tabRoles(body, project) {
 
   body.append(h('div', { class: 'card' },
     h('h3', {}, 'Roles estándar del proyecto'),
-    h('p', { class: 'muted' }, 'Cada proyecto incluye estos 2 roles técnicos por defecto para diferenciar administradores y personal operativo (staff) dentro del token JWT.'),
+    h('p', { class: 'muted' }, 'Cada proyecto incluye estos 3 roles técnicos por defecto para diferenciar control de plataforma (superadmin), dueños/administradores (admin) y personal operativo (staff) dentro del token JWT.'),
     full.roles.length === 0
       ? h('p', { class: 'muted' }, 'Sin roles.')
       : h('div', { class: 'table-wrap' },
           h('table', {},
             h('thead', {}, h('tr', {}, ['Rol (JWT)', 'Nivel', 'Descripción'].map((t) => h('th', {}, t)))),
-            h('tbody', {}, full.roles.map((r) => {
+            h('tbody', {}, sortProjectRoles(full.roles).map((r) => {
               const info = PROJECT_ROLE_INFO[r.name];
               return h('tr', {},
                 h('td', {}, h('code', {}, r.name)),
-                h('td', {}, h('strong', {}, info?.label || r.name)),
+                h('td', {}, renderRoleBadge(r.name)),
                 h('td', { class: 'muted' }, info?.desc || 'Rol personalizado del proyecto'));
             })))),
     securityPolicyBox('Regla de seguridad aplicada a los roles')));
