@@ -1,7 +1,11 @@
+import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import dns from 'dns';
 import { config } from '../config/env.js';
 import { decryptSecret } from './secretBox.js';
+
+// Referencia corta única en el asunto + X-Entity-Ref-ID para evitar que Gmail agrupe correos en el mismo hilo
+const mailRef = () => `#${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
 // Docker/VPS suelen bloquear IPv6; preferimos IPv4 para evitar timeouts SMTP
 dns.setDefaultResultOrder('ipv4first');
@@ -86,6 +90,10 @@ const sendMail = async (project, mailOptions) => {
   await transporter.sendMail({
     ...mailOptions,
     from,
+    headers: {
+      'X-Entity-Ref-ID': crypto.randomUUID(),
+      ...(mailOptions.headers || {}),
+    },
   });
 };
 
@@ -100,7 +108,7 @@ export const sendResetPasswordEmail = async (project, to, resetToken) => {
 
   await sendMail(project, {
     to,
-    subject: 'Recuperación de contraseña',
+    subject: `Recuperación de contraseña — ${project.name} [${mailRef()}]`,
     html: `
       <h2>Recuperación de contraseña</h2>
       <p>Has solicitado restablecer tu contraseña. Haz clic en el siguiente enlace:</p>
@@ -146,7 +154,7 @@ export const sendWelcomeCredentialsEmail = async (
 
   await sendMail(project, {
     to,
-    subject: `Tus credenciales de acceso — ${project.name}`,
+    subject: `Tus credenciales de acceso — ${project.name} [${mailRef()}]`,
     html: `
       <div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:520px;margin:0 auto;color:#0f172a;">
         <h2>¡Bienvenido a ${safeProject}!</h2>
@@ -191,7 +199,7 @@ export const sendAdminResetPasswordEmail = async (to, adminName, resetToken) => 
     { name: 'ID · Access & Identity', mailFromName: 'ID · Access & Identity', mailFromEmail: config.smtp.user },
     {
       to,
-      subject: 'Restablecer contraseña — ID Panel',
+      subject: `Restablecer contraseña — ID Panel [${mailRef()}]`,
       html: `
         <div style="font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;max-width:520px;margin:0 auto;background:#0F1B2E;color:#FFFFFF;border-radius:12px;overflow:hidden;">
           <div style="padding:24px 28px;background:#0B1320;border-bottom:2px solid #16A881;">
@@ -224,7 +232,7 @@ export const sendEmailChangeCodeEmail = async (project, { to, code, recipientNam
 
   await sendMail(project, {
     to,
-    subject: `Código de verificación para cambiar correo — ${project.name}`,
+    subject: `Código de verificación para cambiar correo — ${project.name} [${mailRef()}]`,
     html: `
       <div style="font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;max-width:520px;margin:0 auto;background:#0F1B2E;color:#FFFFFF;border-radius:12px;overflow:hidden;">
         <div style="padding:20px 26px;background:#0B1320;border-bottom:2px solid #16A881;">
@@ -261,8 +269,8 @@ export const sendProjectLifecycleCodeEmail = async (to, adminName, projectName, 
   const spaced = escapeHtml(formatOtp(code));
   const title = isArchive ? 'Confirmar baja de proyecto' : 'Confirmar reactivación de proyecto';
   const subject = isArchive
-    ? `Código para dar de baja "${projectName}" — ID Panel`
-    : `Código para dar de alta "${projectName}" — ID Panel`;
+    ? `Código para dar de baja "${projectName}" — ID Panel [${mailRef()}]`
+    : `Código para dar de alta "${projectName}" — ID Panel [${mailRef()}]`;
   const detail = isArchive
     ? `Solicitaste <strong>dar de baja</strong> el proyecto <strong>${safeProject}</strong>. Al confirmar este código se desactivarán todas sus claves (Pruebas y Producción), se cerrarán las sesiones activas y pasará a la sección <strong>De baja</strong>.`
     : `Solicitaste <strong>dar de alta (reactivar)</strong> el proyecto <strong>${safeProject}</strong>. Al confirmar este código volverá al panel principal y sus claves quedarán activas de nuevo.`;
