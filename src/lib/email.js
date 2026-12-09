@@ -115,7 +115,7 @@ export const sendResetPasswordEmail = async (project, to, resetToken) => {
 
 export const sendWelcomeCredentialsEmail = async (
   project,
-  { to, recipientName, username, temporaryPassword, loginUrl, passwordChangeMode = 'recommended' }
+  { to, recipientName, username, temporaryPassword, loginUrl, passwordChangeMode = 'recommended', expiresInHours = 24 }
 ) => {
   const safeProject = escapeHtml(project.name);
   const greeting = recipientName ? `Hola ${escapeHtml(recipientName)},` : 'Hola,';
@@ -123,6 +123,10 @@ export const sendWelcomeCredentialsEmail = async (
   const safePass = escapeHtml(temporaryPassword);
   const targetUrl = loginUrl || project.loginUrl || null;
   const safeUrl = targetUrl ? escapeHtml(targetUrl) : null;
+
+  const expiryNotice = expiresInHours
+    ? `<p style="color:#92400e;"><strong>Vigencia:</strong> esta contraseña temporal expira en <strong>${Number(expiresInHours)} horas</strong>. Si vence antes de cambiarla, podrás generar una nueva desde <em>"¿Olvidaste tu contraseña?"</em>.</p>`
+    : '';
 
   const advice =
     passwordChangeMode === 'required'
@@ -152,6 +156,7 @@ export const sendWelcomeCredentialsEmail = async (
           <p style="margin:0 0 8px;"><strong>Usuario / Correo:</strong> ${safeUser}</p>
           <p style="margin:0;"><strong>Contraseña temporal:</strong> <code style="font-size:15px;background:#ffffff;padding:2px 6px;border-radius:4px;">${safePass}</code></p>
         </div>
+        ${expiryNotice}
         ${advice}
         ${loginBlock}
         <p style="font-size:12px;color:#94a3b8;margin-top:24px;">Si no esperabas este correo, puedes ignorarlo o contactar a soporte.</p>

@@ -747,6 +747,7 @@ export const updateUser = async (req, res) => {
     data.passwordHash = await hashPassword(body.password);
     data.resetTokenHash = null;
     data.resetTokenExpiry = null;
+    data.tempPasswordExpiresAt = null;
     if (body.recommendPasswordChange === undefined) data.recommendPasswordChange = false;
     Object.assign(data, UNLOCK_DATA);
   }

@@ -13,6 +13,8 @@ import { validate } from '../lib/validate.js';
 import * as schemas from '../lib/schemas.js';
 import { hashRequest, checkIdempotency, saveIdempotency } from '../lib/idempotency.js';
 
+const TEMP_PASSWORD_TTL_HOURS = 24;
+
 const serializeProvisionedUser = (user) => ({
   id: user.id,
   username: user.username,
@@ -22,6 +24,7 @@ const serializeProvisionedUser = (user) => ({
   isActive: user.isActive,
   mustChangePassword: Boolean(user.mustChangePassword),
   recommendPasswordChange: Boolean(user.recommendPasswordChange),
+  tempPasswordExpiresAt: user.tempPasswordExpiresAt ?? null,
   createdAt: user.createdAt,
 });
 
@@ -89,6 +92,7 @@ export const provisionUser = async (req, res) => {
   const passwordChangeMode = body.passwordChangeMode ?? (generated ? 'recommended' : 'none');
   const mustChangePassword = passwordChangeMode === 'required';
   const recommendPasswordChange = passwordChangeMode === 'recommended';
+  const tempPasswordExpiresAt = generated ? new Date(Date.now() + TEMP_PASSWORD_TTL_HOURS * 60 * 60 * 1000) : null;
 
   const user = await prisma.user.create({
     data: {
@@ -101,6 +105,7 @@ export const provisionUser = async (req, res) => {
       isActive: true,
       mustChangePassword,
       recommendPasswordChange,
+      tempPasswordExpiresAt,
     },
     include: { role: true },
   });
@@ -114,6 +119,7 @@ export const provisionUser = async (req, res) => {
         temporaryPassword: plainPassword,
         loginUrl: body.loginUrl,
         passwordChangeMode,
+        expiresInHours: generated ? TEMP_PASSWORD_TTL_HOURS : null,
       });
     } catch (error) {
       // Revertimos la creación del usuario para que un reintento del webhook pueda completarse limpio

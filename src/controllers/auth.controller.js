@@ -5,7 +5,7 @@ import { randomToken, sha256, safeEqual, generateNumericCode } from '../lib/cryp
 import { sendResetPasswordEmail, sendEmailChangeCodeEmail } from '../lib/email.js';
 import { logEvent } from '../lib/audit.js';
 import { logger } from '../lib/logger.js';
-import { AppError, badRequest, unauthorized } from '../lib/errors.js';
+import { AppError, badRequest, forbidden, unauthorized } from '../lib/errors.js';
 import { validate } from '../lib/validate.js';
 import * as schemas from '../lib/schemas.js';
 import {
@@ -27,6 +27,7 @@ const publicUser = (user, roleName) => ({
   role: roleName ?? null,
   mustChangePassword: Boolean(user.mustChangePassword),
   recommendPasswordChange: Boolean(user.recommendPasswordChange),
+  tempPasswordExpiresAt: user.tempPasswordExpiresAt ?? null,
 });
 
 const getBearer = (req) => {
@@ -102,6 +103,15 @@ export const login = async (req, res) => {
     }
     await logEvent({ projectId: project.id, userId: user?.id, event, identifier: id, ip: req.ip });
     throw unauthorized('Credenciales inválidas', 'INVALID_CREDENTIALS');
+  }
+
+  // Si la contraseña temporal generada superó las 24 horas sin cambiarse, se bloquea el ingreso
+  if (user.tempPasswordExpiresAt && user.tempPasswordExpiresAt <= new Date()) {
+    await logEvent({ projectId: project.id, userId: user.id, event: 'TEMP_PASSWORD_EXPIRED', identifier: id, ip: req.ip });
+    throw forbidden(
+      'Tu contraseña temporal expiró (24 horas). Usa "¿Olvidaste tu contraseña?" para crear una nueva.',
+      'TEMP_PASSWORD_EXPIRED'
+    );
   }
 
   await registerSuccess(user);
@@ -186,6 +196,7 @@ export const changePassword = async (req, res) => {
       passwordHash: await hashPassword(newPassword),
       mustChangePassword: false,
       recommendPasswordChange: false,
+      tempPasswordExpiresAt: null,
       ...UNLOCK_DATA,
     },
   });
@@ -259,6 +270,7 @@ export const resetPassword = async (req, res) => {
       resetTokenExpiry: null,
       mustChangePassword: false,
       recommendPasswordChange: false,
+      tempPasswordExpiresAt: null,
       ...UNLOCK_DATA,
     },
   });

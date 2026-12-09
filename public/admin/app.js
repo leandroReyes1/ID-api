@@ -47,7 +47,8 @@ const securityPolicyBox = (title = 'Regla de seguridad estándar (automática)')
       h('div', { class: 'role-pill' }, h('code', {}, '24 h'), h('span', {}, 'Sesión')),
       h('div', { class: 'role-pill' }, h('code', {}, '15 min'), h('span', {}, 'Access token')),
       h('div', { class: 'role-pill' }, h('code', {}, '3 intentos'), h('span', {}, 'Bloqueo 15 min')),
-      h('div', { class: 'role-pill' }, h('code', {}, 'Mín. 8 chars'), h('span', {}, 'Contraseña'))));
+      h('div', { class: 'role-pill' }, h('code', {}, 'Mín. 8 chars'), h('span', {}, 'Contraseña')),
+      h('div', { class: 'role-pill' }, h('code', {}, '24 h'), h('span', {}, 'Clave temporal'))));
 
 const isOwner = () => currentAdmin?.role === 'owner';
 const canEdit = () => currentAdmin?.role === 'owner' || currentAdmin?.role === 'editor';
@@ -686,6 +687,7 @@ function buildAiPrompt(project, { env, scope, stack }) {
     `   - Refresh token rotativo: **24 horas**.`,
     `   - Bloqueo temporal automático tras **3 intentos fallidos** (15 minutos).`,
     `   - Contraseña mínima: **8 caracteres**.`,
+    `   - Contraseña temporal (provisión): **expira en 24 horas** si no se cambia (\`403 TEMP_PASSWORD_EXPIRED\`; se recupera vía \`/forgot-password\`).`,
     `4. **Roles y separación de permisos (\`superadmin\`, \`admin\` y \`staff\`):**`,
     `   - \`superadmin\`: rol exclusivo del panel privado de control de plataforma (gestión global, suscripciones y soporte). Nunca debe poder auto-registrarse públicamente; solo se asigna desde la consola de ID o vía API servidor-a-servidor.`,
     `   - \`admin\`: acceso total al panel de su negocio/estudio dentro de "${project.name}" y gestión de su personal \`staff\`.`,
@@ -1011,6 +1013,7 @@ async function tabUsers(body, project) {
         ? [h('tr', {}, h('td', { colspan: '5', class: 'muted' }, 'No hay usuarios que coincidan.'))]
         : list.map((u) => {
             const locked = u.lockedUntil && new Date(u.lockedUntil) > new Date();
+            const tempExpired = u.tempPasswordExpiresAt && new Date(u.tempPasswordExpiresAt) <= new Date();
             let roleCell;
             if (canEdit()) {
               const roleSelect = h('select', { class: 'inline-select', 'aria-label': `Rol de ${u.username}` },
@@ -1031,7 +1034,11 @@ async function tabUsers(body, project) {
               h('td', {},
                 h('span', { class: `badge ${u.isActive ? 'ok' : 'off'}` }, u.isActive ? 'Activo' : 'Inactivo'),
                 u.mustChangePassword ? h('span', { class: 'badge warn', style: 'margin-left:6px' }, 'Debe cambiar clave') : null,
-                u.recommendPasswordChange ? h('span', { class: 'badge', style: 'margin-left:6px' }, 'Clave temporal') : null,
+                tempExpired
+                  ? h('span', { class: 'badge off', style: 'margin-left:6px' }, 'Clave temporal vencida')
+                  : u.recommendPasswordChange
+                    ? h('span', { class: 'badge', style: 'margin-left:6px' }, 'Clave temporal (24 h)')
+                    : null,
                 locked ? h('span', { class: 'badge off', style: 'margin-left:6px' }, `Bloqueado hasta ${new Date(u.lockedUntil).toLocaleTimeString()}`) : null),
               canEdit()
                 ? h('td', { class: 'row' },

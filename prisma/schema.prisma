@@ -114,6 +114,7 @@ model User {
   isActive                Boolean   @default(true)
   mustChangePassword      Boolean   @default(false)
   recommendPasswordChange Boolean   @default(false) // Contraseña temporal: se recomienda cambiarla (opcional)
+  tempPasswordExpiresAt   DateTime? // Vencimiento de 24 horas para contraseñas temporales generadas
   failedLoginCount        Int       @default(0)
   lockedUntil        DateTime?
   resetTokenHash     String?

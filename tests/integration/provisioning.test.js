@@ -267,4 +267,45 @@ describe('aprovisionamiento por API (registro tras pago, clave generada, idempot
     assert.equal(cleared.smtpPassEnc, null);
     assert.equal(cleared.mailFromEmail, 'contacto@mistudio.com'); // el correo oficial se conserva (sirve con Resend/Brevo global)
   });
+
+  test('la contraseña temporal generada expira a las 24 horas (403 TEMP_PASSWORD_EXPIRED) y se limpia al cambiarla', async () => {
+    const email = `exp-${uid()}@estetica.test`;
+    const created = await provision(P, { email, name: 'Laura' });
+    assert.equal(created.status, 201);
+    assert.ok(created.body.user.tempPasswordExpiresAt, 'debe devolver tempPasswordExpiresAt');
+
+    const hoursLeft = (new Date(created.body.user.tempPasswordExpiresAt).getTime() - Date.now()) / (60 * 60 * 1000);
+    assert.ok(hoursLeft > 23.8 && hoursLeft <= 24.1, `vigencia inesperada: ${hoursLeft}h`);
+    assert.match(sentEmails[0].html, /24 horas/);
+
+    const tempPassword = extractPasswordFromHtml(sentEmails[0].html);
+    // Antes de vencer entra normalmente
+    assert.equal((await login(ctx, P, email, tempPassword)).status, 200);
+
+    // Simulamos que ya pasaron 24 horas
+    await ctx.prisma.user.update({
+      where: { id: created.body.user.id },
+      data: { tempPasswordExpiresAt: new Date(Date.now() - 1000) },
+    });
+
+    // Con contraseña incorrecta sigue devolviendo 401 genérico (no revela que venció)
+    const wrong = await login(ctx, P, email, 'Incorrecta123');
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.body.code, 'INVALID_CREDENTIALS');
+
+    // Con la temporal correcta vencida devuelve 403 TEMP_PASSWORD_EXPIRED
+    const expired = await login(ctx, P, email, tempPassword);
+    assert.equal(expired.status, 403);
+    assert.equal(expired.body.code, 'TEMP_PASSWORD_EXPIRED');
+
+    // Al cambiar la contraseña desde admin (o reset), se limpia el vencimiento y vuelve a entrar
+    const resetByAdmin = await ctx.request(`/api/admin/projects/${P.id}/users/${created.body.user.id}`, {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      body: { password: 'NuevaClaveSegura123' },
+    });
+    assert.equal(resetByAdmin.status, 200);
+    assert.equal(resetByAdmin.body.user.tempPasswordExpiresAt, null);
+    assert.equal((await login(ctx, P, email, 'NuevaClaveSegura123')).status, 200);
+  });
 });
