@@ -93,15 +93,27 @@ export const login = async (req, res) => {
 
   if (!user || locked || !valid || !user.isActive) {
     let event = 'LOGIN_FAILED';
+    let lockedUntil = locked ? user.lockedUntil : null;
     if (locked) event = 'LOGIN_BLOCKED';
     else if (user && user.isActive && !valid) {
-      const nowLocked = await registerFailure(user);
-      if (nowLocked) {
+      const nowLockedUntil = await registerFailure(user);
+      if (nowLockedUntil) {
         event = 'ACCOUNT_LOCKED';
+        lockedUntil = nowLockedUntil;
         logger.warn('account_locked', { projectId: project.id, userId: user.id });
       }
     }
     await logEvent({ projectId: project.id, userId: user?.id, event, identifier: id, ip: req.ip });
+
+    if (lockedUntil) {
+      const minutesLeft = Math.max(1, Math.ceil((lockedUntil.getTime() - Date.now()) / 60000));
+      const unit = minutesLeft === 1 ? 'minuto' : 'minutos';
+      throw new AppError(
+        429,
+        'ACCOUNT_LOCKED',
+        `Demasiados intentos fallidos. Por seguridad, espera ${minutesLeft} ${unit} e intenta de nuevo.`
+      );
+    }
     throw unauthorized('Credenciales inválidas', 'INVALID_CREDENTIALS');
   }
 

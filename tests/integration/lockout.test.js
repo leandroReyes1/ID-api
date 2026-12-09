@@ -19,10 +19,12 @@ describe('bloqueo temporal de cuenta por intentos fallidos', () => {
   const newUser = (project = A, username = `u-${uid()}`) =>
     createUser(ctx, admin, project, { username, password: 'ClaveCorrecta123' });
   const fail = async (project, username, times) => {
+    let last;
     for (let i = 0; i < times; i += 1) {
-      const res = await login(ctx, project, username, 'incorrecta');
-      assert.equal(res.status, 401);
+      last = await login(ctx, project, username, 'incorrecta');
+      assert.ok([401, 429].includes(last.status), `status inesperado: ${last.status}`);
     }
+    return last;
   };
   const dbUser = (id) => ctx.prisma.user.findUnique({ where: { id } });
 
@@ -47,17 +49,22 @@ describe('bloqueo temporal de cuenta por intentos fallidos', () => {
     assert.ok(minutes > 14 && minutes <= 15, `bloqueo inesperado: ${minutes} min`);
 
     const withCorrect = await login(ctx, A, u.username, u.password);
-    assert.equal(withCorrect.status, 401);
-    assert.equal(withCorrect.body.code, 'INVALID_CREDENTIALS');
+    assert.equal(withCorrect.status, 429);
+    assert.equal(withCorrect.body.code, 'ACCOUNT_LOCKED');
+    assert.match(withCorrect.body.error, /espera \d+ minuto/i);
   });
 
-  test('estando bloqueada, la respuesta es idéntica a la de una cuenta inexistente (no revela el bloqueo)', async () => {
+  test('estando bloqueada, informa claramente los minutos de espera restantes', async () => {
     const u = await newUser();
-    await fail(A, u.username, MAX_ATTEMPTS);
+    const trigger = await fail(A, u.username, MAX_ATTEMPTS);
+    assert.equal(trigger.status, 429);
+    assert.equal(trigger.body.code, 'ACCOUNT_LOCKED');
+    assert.match(trigger.body.error, /15 minutos/);
+
     const locked = await login(ctx, A, u.username, u.password);
-    const unknown = await login(ctx, A, `no-existe-${uid()}`, 'x');
-    assert.equal(locked.status, unknown.status);
-    assert.deepEqual(locked.body, unknown.body);
+    assert.equal(locked.status, 429);
+    assert.equal(locked.body.code, 'ACCOUNT_LOCKED');
+    assert.match(locked.body.error, /espera \d+ minuto/i);
   });
 
   test('el bloqueo queda en la auditoría (ACCOUNT_LOCKED y LOGIN_BLOCKED)', async () => {
@@ -81,7 +88,7 @@ describe('bloqueo temporal de cuenta por intentos fallidos', () => {
   test('el administrador puede DESBLOQUEAR la cuenta desde el panel', async () => {
     const u = await newUser();
     await fail(A, u.username, MAX_ATTEMPTS);
-    assert.equal((await login(ctx, A, u.username, u.password)).status, 401);
+    assert.equal((await login(ctx, A, u.username, u.password)).status, 429);
 
     const res = await ctx.request(`/api/admin/projects/${A.id}/users/${u.id}/unlock`, { method: 'POST', cookie: admin.cookie });
     assert.equal(res.status, 200);
@@ -94,7 +101,7 @@ describe('bloqueo temporal de cuenta por intentos fallidos', () => {
     const sameNameInB = await newUser(B, 'compartido-lock');
     await fail(A, victim.username, MAX_ATTEMPTS);
 
-    assert.equal((await login(ctx, A, victim.username, victim.password)).status, 401); // bloqueado
+    assert.equal((await login(ctx, A, victim.username, victim.password)).status, 429); // bloqueado
     assert.equal((await login(ctx, A, other.username, other.password)).status, 200); // otro usuario
     assert.equal((await login(ctx, B, sameNameInB.username, sameNameInB.password)).status, 200); // otro proyecto
   });
@@ -104,7 +111,7 @@ describe('bloqueo temporal de cuenta por intentos fallidos', () => {
     const open = (await login(ctx, A, u.username, u.password)).body;
     await fail(A, u.username, MAX_ATTEMPTS);
     assert.equal((await verifyToken(ctx, A, open.token)).status, 200);
-    assert.equal((await login(ctx, A, u.username, u.password)).status, 401);
+    assert.equal((await login(ctx, A, u.username, u.password)).status, 429);
   });
 
   test('cambiar la contraseña desde el panel desbloquea la cuenta', async () => {

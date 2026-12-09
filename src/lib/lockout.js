@@ -1,14 +1,12 @@
 // Bloqueo temporal de cuenta tras intentos fallidos de contraseña.
 // Por defecto: 3 intentos fallidos → bloqueo de 15 minutos (LOCKOUT_MAX_ATTEMPTS / LOCKOUT_MINUTES).
-// Mientras está bloqueada, el login responde igual que con credenciales inválidas
-// (no se revela si la cuenta existe ni si está bloqueada).
 
 import prisma from './prisma.js';
 import { config } from '../config/env.js';
 
 export const isLocked = (user) => Boolean(user.lockedUntil && user.lockedUntil > new Date());
 
-// Registra un intento fallido. Devuelve true si con este intento la cuenta quedó bloqueada.
+// Registra un intento fallido. Devuelve la fecha `lockedUntil` si quedó bloqueada, o null si aún no.
 export const registerFailure = async (user) => {
   const updated = await prisma.user.update({
     where: { id: user.id },
@@ -17,13 +15,14 @@ export const registerFailure = async (user) => {
   });
 
   if (updated.failedLoginCount >= config.lockout.maxAttempts) {
+    const lockedUntil = new Date(Date.now() + config.lockout.minutes * 60 * 1000);
     await prisma.user.update({
       where: { id: user.id },
-      data: { failedLoginCount: 0, lockedUntil: new Date(Date.now() + config.lockout.minutes * 60 * 1000) },
+      data: { failedLoginCount: 0, lockedUntil },
     });
-    return true;
+    return lockedUntil;
   }
-  return false;
+  return null;
 };
 
 // Login correcto: limpia contadores
